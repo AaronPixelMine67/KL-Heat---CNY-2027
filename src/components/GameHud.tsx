@@ -1,4 +1,4 @@
-import { AlertTriangle, Camera, ChevronLeft, ChevronRight, DoorOpen, Eye, Flag, RotateCcw, ShoppingBag, TrainFront, Wrench, X } from 'lucide-react';
+import { AlertTriangle, Camera, ChevronLeft, ChevronRight, DoorOpen, Eye, Flag, RotateCcw, ShoppingBag, Sparkles, TrainFront, Wrench, X } from 'lucide-react';
 import { RadarMinimap } from './RadarMinimap';
 import { WEAPONS, type HudSnapshot, type IndicatorMode, type RadarSnapshot, type TransitCameraMode, type WeaponId } from '../game/types';
 
@@ -20,6 +20,8 @@ interface GameHudProps {
   onSetIndicator: (mode: IndicatorMode) => void;
   onToggleGarage: () => void;
   onToggleShop: () => void;
+  onJumpToNyeCountdown: () => void;
+  onTriggerNyeMidnight: () => void;
 }
 
 export function GameHud({
@@ -40,6 +42,8 @@ export function GameHud({
   onSetIndicator,
   onToggleGarage,
   onToggleShop,
+  onJumpToNyeCountdown,
+  onTriggerNyeMidnight,
 }: GameHudProps) {
   const showCrosshair = hud.phase === 'playing' && !hud.paused && !hud.birdsEye && !hud.transitRide && hud.weapon !== 'none';
   const leftLit = (hud.vehicleIndicator === 'left' || hud.vehicleIndicator === 'hazard') && hud.vehicleBlinkOn;
@@ -63,8 +67,41 @@ export function GameHud({
 
       {/* Top Row: Active Mission Tracker (left) + Wanted / Banner Alerts (right) */}
       <div className="flex items-start justify-between gap-4">
-        {/* Left: Active Mission Card & Interior Location Bar */}
+        {/* Left: NYE 2027 Event Bar, Active Mission Card & Interior Location Bar */}
         <div className="flex flex-col items-start gap-2 pointer-events-auto">
+          {!hud.birdsEye && !hud.insideInterior && !hud.transitRide && hud.nyeEvent && (
+            <div
+              className="flex items-center gap-2 px-3 py-1.5 border border-amber-400/50 text-white"
+              style={{ backgroundColor: 'rgba(15, 11, 24, 0.88)' }}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <div className="flex flex-col leading-tight">
+                <span className="text-[10px] font-bold tracking-wider uppercase text-amber-300">
+                  {hud.nyeEvent.isMidnight ? 'WELCOME TO 2027!' : hud.nyeEvent.active ? 'KL Field NYE Live' : 'NYE 2027 Event'}
+                </span>
+                <span className="text-[11px] font-mono-num text-slate-200">
+                  {hud.nyeEvent.active
+                    ? `${hud.nyeEvent.clockText} · ${hud.nyeEvent.singerName}`
+                    : 'KL Football Field · 7PM–2AM'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onJumpToNyeCountdown}
+                className="px-2 py-1 bg-indigo-500/90 hover:bg-indigo-400 text-white text-[10px] font-bold uppercase tracking-wide cursor-pointer whitespace-nowrap"
+              >
+                Go 11:51PM
+              </button>
+              <button
+                type="button"
+                onClick={onTriggerNyeMidnight}
+                className="px-2 py-1 bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10px] font-bold uppercase tracking-wide cursor-pointer whitespace-nowrap"
+              >
+                12AM 2027
+              </button>
+            </div>
+          )}
+
           {hud.activeMission && (
             <div
               className="w-64 px-3.5 py-2.5 border border-amber-400/40"

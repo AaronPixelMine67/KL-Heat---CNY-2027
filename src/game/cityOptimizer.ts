@@ -562,14 +562,69 @@ export function restoreBuildingSlices(slices: MergedVertSlice[] | undefined): vo
 }
 
 /**
+ * Merges a single wheel group's sub-meshes into 1 draw call while preserving its
+ * local hub pivot at (0, 0, 0) so rotation.y steers and rotation.x spins cleanly.
+ */
+function optimizeWheelGroup(wheel: THREE.Object3D): void {
+  wheel.rotation.order = 'YXZ';
+  wheel.updateMatrixWorld(true);
+  _tmpMat4.copy(wheel.matrixWorld).invert();
+
+  const geoms: THREE.BufferGeometry[] = [];
+  const toRemove: Array<{ mesh: THREE.Mesh; parent: THREE.Object3D }> = [];
+
+  wheel.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh || (obj as THREE.InstancedMesh).isInstancedMesh) return;
+    const mesh = obj as THREE.Mesh;
+    if (Array.isArray(mesh.material) || !mesh.geometry) return;
+    _relMat4.multiplyMatrices(_tmpMat4, mesh.matrixWorld);
+    const norm = normalizeGeometryForBatch(mesh.geometry, _relMat4, mesh.material, null);
+    if (!norm) return;
+    geoms.push(norm);
+    if (mesh.parent) toRemove.push({ mesh, parent: mesh.parent });
+  });
+
+  if (geoms.length > 1) {
+    const merged = mergeGeometries(geoms, false);
+    if (merged) {
+      merged.computeBoundingSphere();
+      const wm = new THREE.Mesh(
+        merged,
+        new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.52,
+          metalness: 0.42,
+        }),
+      );
+      wm.castShadow = false;
+      wm.receiveShadow = false;
+      wheel.add(wm);
+      for (const { mesh, parent } of toRemove) {
+        parent.remove(mesh);
+      }
+    }
+  }
+  for (const g of geoms) g.dispose();
+  disableShadowsRecursively(wheel);
+}
+
+/**
  * Compresses a vehicle's ~180 sub-meshes into just 1–2 draw calls (plus optional separate wheel meshes)
- * so 8 visible traffic cars never blow past the 50 draw call budget!
+ * so visible traffic cars never blow past the draw call budget while wheels still spin & steer!
  */
 export function optimizeVehicleMeshCount(
   group: THREE.Group,
   keepSubGroups?: Set<THREE.Object3D>,
   aggressive = false,
+  wheels?: THREE.Object3D[],
 ): void {
+  const effectiveKeep = keepSubGroups ? new Set(keepSubGroups) : new Set<THREE.Object3D>();
+  if (wheels) {
+    for (let i = 0; i < wheels.length; i++) {
+      effectiveKeep.add(wheels[i]);
+    }
+  }
+
   group.updateMatrixWorld(true);
   _tmpMat4.copy(group.matrixWorld).invert();
 
@@ -578,17 +633,28 @@ export function optimizeVehicleMeshCount(
   const toRemove: Array<{ mesh: THREE.Mesh; parent: THREE.Object3D; bucket: 'std' | 'basic' }> = [];
 
   const isInsideKeep = (obj: THREE.Object3D): boolean => {
+    if (effectiveKeep.size === 0) return false;
     let cur: THREE.Object3D | null = obj;
     while (cur && cur !== group) {
-      if (keepSubGroups?.has(cur)) return true;
+      if (effectiveKeep.has(cur)) return true;
       cur = cur.parent;
     }
     return false;
   };
 
+  const hasProtectedDescendant = (obj: THREE.Object3D): boolean => {
+    let found = false;
+    obj.traverse((child) => {
+      if (child !== obj && (effectiveKeep.has(child) || child.userData?.keepInCockpit)) {
+        found = true;
+      }
+    });
+    return found;
+  };
+
   group.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh || (obj as THREE.InstancedMesh).isInstancedMesh) return;
-    if (isInsideKeep(obj)) return;
+    if (isInsideKeep(obj) || obj.userData?.keepInCockpit || hasProtectedDescendant(obj)) return;
     const mesh = obj as THREE.Mesh;
     if (Array.isArray(mesh.material) || !mesh.geometry) return;
     if (
@@ -662,20 +728,43 @@ export function optimizeVehicleMeshCount(
     parent.remove(mesh);
   }
 
+  // Now optimize each wheel individually inside its own local pivot (1 draw call per wheel!)
+  if (wheels) {
+    for (let i = 0; i < wheels.length; i++) {
+      optimizeWheelGroup(wheels[i]);
+    }
+  }
+
   disableShadowsRecursively(group);
 }
 
 /**
- * Compresses an NPC character's ~18 meshes into a single static torso+head mesh
- * (1 draw call per NPC!) while keeping references valid.
+ * Compresses an NPC character's ~18 visible meshes into a single static torso+head mesh
+ * (1 draw call per NPC!) while skipping & discarding hidden weapons (pistol/rifle/RPG).
  */
 export function optimizeCharacterMeshCount(group: THREE.Group): void {
+  const isVisibleUnderRoot = (obj: THREE.Object3D): boolean => {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (!cur.visible) return false;
+      if (cur === group) break;
+      cur = cur.parent;
+    }
+    return true;
+  };
+
   group.updateMatrixWorld(true);
   _tmpMat4.copy(group.matrixWorld).invert();
   const stdGeoms: THREE.BufferGeometry[] = [];
   const toRemove: Array<{ mesh: THREE.Mesh; parent: THREE.Object3D }> = [];
+  const hiddenToRemove: Array<{ obj: THREE.Object3D; parent: THREE.Object3D }> = [];
 
   group.traverse((obj) => {
+    if (obj !== group && !obj.visible && obj.parent) {
+      hiddenToRemove.push({ obj, parent: obj.parent });
+      return;
+    }
+    if (!isVisibleUnderRoot(obj)) return;
     if (!(obj as THREE.Mesh).isMesh || (obj as THREE.InstancedMesh).isInstancedMesh) return;
     const mesh = obj as THREE.Mesh;
     if (Array.isArray(mesh.material) || !mesh.geometry) return;
@@ -703,6 +792,7 @@ export function optimizeCharacterMeshCount(group: THREE.Group): void {
       m.receiveShadow = false;
       group.add(m);
       for (const { mesh, parent } of toRemove) parent.remove(mesh);
+      for (const { obj, parent } of hiddenToRemove) parent.remove(obj);
     }
   }
   for (const g of stdGeoms) g.dispose();

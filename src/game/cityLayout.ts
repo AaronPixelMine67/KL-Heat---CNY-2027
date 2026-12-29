@@ -1,18 +1,20 @@
 import type { BuildingDef, InteriorId, TransitLineId } from './types';
 
-export const WORLD_HALF_SIZE = 420;
+export const WORLD_HALF_SIZE = 660;
 export const ROAD_WIDTH = 11.5; // narrower, realistic inner Kuala Lumpur streets
 export const HIGHWAY_HEIGHT = 7.0;
 export const HIGHWAY_WIDTH = 16;
 export const UNDERGROUND_Y = -12.0;
 
-// Expanded Greater Kuala Lumpur road grid covering CBD + surrounding Taman suburbs
-export const ROAD_COORDS_X = [-300, -240, -180, -120, -60, 0, 60, 120, 180, 240, 300];
-export const ROAD_COORDS_Z = [-300, -240, -180, -120, -60, 0, 60, 120, 180, 240, 300];
+// Massive Greater Kuala Lumpur road grid covering CBD + surrounding Taman suburbs + outer ring districts
+export const ROAD_COORDS_X = [-540, -480, -420, -360, -300, -240, -180, -120, -60, 0, 60, 120, 180, 240, 300, 360, 420, 480, 540];
+export const ROAD_COORDS_Z = [-540, -480, -420, -360, -300, -240, -180, -120, -60, 0, 60, 120, 180, 240, 300, 360, 420, 480, 540];
+export const RING_ROAD_COORD = 600;
+export const OUTBOUND_ROAD_END = 980;
 
 // Iconic Real-Life Kuala Lumpur Landmark Positions
 export const PETRONAS_POS = { x: 0, z: -158 };
-export const KL_TOWER_POS = { x: -152, z: -72 };
+export const KL_TOWER_POS = { x: -150, z: -90 };
 export const MERDEKA_118_POS = { x: -148, z: 148 };
 export const EXCHANGE_106_POS = { x: 148, z: 148 };
 export const TRX_MALL_POS = { x: 148, z: 96 };
@@ -31,8 +33,68 @@ export const RAHMAH_AUTO_POS = { x: -270, z: 30 };
 export const CUSTOM_PLOT_POS = { x: 330, z: -30 };
 export const CUSTOM_PLOT_DOOR_POS = { x: 330, z: -9 };
 
+// Authentic KL River of Life Confluence (Sungai Klang & Sungai Gombak), Masjid Jamek & NYE Event Field
+export const KL_RIVER_KLANG_X = -390;
+export const KL_RIVER_KLANG_HALF_W = 8.0;
+export const KL_RIVER_GOMBAK_Z = -30;
+export const KL_RIVER_GOMBAK_HALF_W = 6.5;
+export const KL_RIVER_SOUTH_Z = 390;
+export const KL_RIVER_SOUTH_HALF_W = 7.0;
+export const MASJID_JAMEK_POS = { x: -390, z: -30 };
+export const KL_FOOTBALL_FIELD_POS = { x: 330, z: 30 };
+export const KL_FIELD_BOUNDS = { minX: 306, maxX: 354, minZ: 6, maxZ: 54 };
+// Kuen Cheng High School (吉隆坡坤成中学) — Jalan Syed Putra corridor near Mid Valley & Brickfields
+export const KUEN_CHENG_POS = { x: -450, z: 90 };
+
 export const KLCC_PARK_BOUNDS = { minX: -50, maxX: 50, minZ: -110, maxZ: -69 };
 export const KLCC_LAKE_BOUNDS = { minX: -32, maxX: 32, minZ: -102, maxZ: -80 };
+
+export function isInsideRiverWater(x: number, z: number): boolean {
+  // Check road bridge decks first — players & NPCs can walk safely across all bridges (including outer Ring Road ±600)
+  for (const rz of [...ROAD_COORDS_Z, -RING_ROAD_COORD, RING_ROAD_COORD]) {
+    if (Math.abs(z - rz) <= ROAD_WIDTH * 0.56 && Math.abs(x - KL_RIVER_KLANG_X) <= KL_RIVER_KLANG_HALF_W + 4) {
+      return false;
+    }
+  }
+  if (Math.abs(x - -420) <= ROAD_WIDTH * 0.56 && Math.abs(z - KL_RIVER_GOMBAK_Z) <= KL_RIVER_GOMBAK_HALF_W + 4) {
+    return false;
+  }
+  if (Math.abs(x - -RING_ROAD_COORD) <= ROAD_WIDTH * 0.56 && Math.abs(z - KL_RIVER_GOMBAK_Z) <= KL_RIVER_GOMBAK_HALF_W + 4) {
+    return false;
+  }
+  for (const rx of [...ROAD_COORDS_X, RING_ROAD_COORD]) {
+    if (rx >= -360 && Math.abs(x - rx) <= ROAD_WIDTH * 0.56 && Math.abs(z - KL_RIVER_SOUTH_Z) <= KL_RIVER_SOUTH_HALF_W + 4) {
+      return false;
+    }
+  }
+  // Pedestrian footbridges into Masjid Jamek peninsula (east/west at z = -30)
+  if (Math.abs(z - MASJID_JAMEK_POS.z) <= 3.6 && x >= -420 && x <= -360) {
+    return false;
+  }
+  // Raised Masjid Jamek heritage peninsula plinth
+  if (
+    Math.abs(x - MASJID_JAMEK_POS.x) <= 15.5 &&
+    Math.abs(z - MASJID_JAMEK_POS.z) <= 15.5
+  ) {
+    return false;
+  }
+  // River of Life confluence lagoon around Masjid Jamek
+  if (
+    x >= MASJID_JAMEK_POS.x - 26 &&
+    x <= MASJID_JAMEK_POS.x + 26 &&
+    z >= MASJID_JAMEK_POS.z - 26 &&
+    z <= MASJID_JAMEK_POS.z + 26
+  ) {
+    return true;
+  }
+  // Sungai Klang (runs full north–south along x = -390)
+  if (Math.abs(x - KL_RIVER_KLANG_X) <= KL_RIVER_KLANG_HALF_W) return true;
+  // Sungai Gombak (west tributary joining Sungai Klang at Masjid Jamek)
+  if (x <= KL_RIVER_KLANG_X && Math.abs(z - KL_RIVER_GOMBAK_Z) <= KL_RIVER_GOMBAK_HALF_W) return true;
+  // South KL Riverwalk Canal (east–west along z = 390)
+  if (x >= KL_RIVER_KLANG_X && Math.abs(z - KL_RIVER_SOUTH_Z) <= KL_RIVER_SOUTH_HALF_W) return true;
+  return false;
+}
 
 export const MONORAIL_Z = 60;
 export const MONORAIL_HEIGHT = 9.0;
@@ -256,6 +318,9 @@ export const SPEED_BUMPS: SpeedBumpDef[] = [
   { id: 'sb_sch_2', x: 240, z: 98, axis: 'z', width: 10.6, label: 'Zon Sekolah' },
   { id: 'sb_sch_3', x: 270, z: 60, axis: 'x', width: 10.6, label: 'Zon Sekolah' },
   { id: 'sb_sch_4', x: 270, z: 120, axis: 'x', width: 10.6, label: 'Zon Sekolah' },
+  // School Zone — Kuen Cheng High School (坤成中学)
+  { id: 'sb_kc_1', x: -420, z: 80, axis: 'z', width: 10.6, label: '坤成中学 · Zon Sekolah' },
+  { id: 'sb_kc_2', x: -420, z: 100, axis: 'z', width: 10.6, label: '坤成中学 · Zon Sekolah' },
   // Police Station (PDRM) & Fire Station (Bomba)
   { id: 'sb_pdrm', x: 120, z: -270, axis: 'z', width: 10.6, label: 'Balai Polis' },
   { id: 'sb_bomba', x: 240, z: -90, axis: 'z', width: 10.6, label: 'Balai Bomba' },
@@ -322,10 +387,12 @@ export interface HighwayRamp {
 }
 
 export const HIGHWAY_SEGMENTS: HighwaySegment[] = [
-  { id: 'akleh', axis: 'x', coord: -206, min: -340, max: 340, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT, label: 'AKLEH · E12' },
-  { id: 'mex_e', axis: 'z', coord: 210, min: -206, max: 340, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT, label: 'MEX · E20' },
-  { id: 'fed_s', axis: 'x', coord: 210, min: -340, max: 340, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT, label: 'FEDERAL · F2' },
-  { id: 'sprint_w', axis: 'z', coord: -210, min: -206, max: 210, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT, label: 'SPRINT · E23' },
+  // Long East-West Expressways stretching far beyond the city ring road into Greater KL outskirts!
+  { id: 'akleh', axis: 'x', coord: -206, min: -780, max: 820, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT, label: 'AKLEH · E12' },
+  { id: 'fed_s', axis: 'x', coord: 210, min: -820, max: 780, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT, label: 'FEDERAL · F2' },
+  // Long North-South Expressways extending far south & north (north termini stop clear of the KL CNY Race Track apron at z = -520)
+  { id: 'mex_e', axis: 'z', coord: 210, min: -460, max: 840, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT, label: 'MEX · E20' },
+  { id: 'sprint_w', axis: 'z', coord: -210, min: -460, max: 840, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT, label: 'SPRINT · E23' },
 ];
 
 export interface PlazaTolDef {
@@ -357,11 +424,15 @@ export const HIGHWAY_RAMPS: HighwayRamp[] = [
     height: HIGHWAY_HEIGHT,
     mergeBox: { minX: -66, maxX: -54, minZ: -202, maxZ: -196 },
   },
-  // Main expressway end ramps (straight extensions, zero piers blocking)
-  { axis: 'x', coord: -206, lowPos: -382, highPos: -340, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT },
-  { axis: 'x', coord: -206, lowPos: 382, highPos: 340, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT },
-  { axis: 'x', coord: 210, lowPos: -382, highPos: -340, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT },
-  { axis: 'x', coord: 210, lowPos: 382, highPos: 340, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT },
+  // Extended expressway end ramps connecting smoothly down to outer valley roads (zero dead-end cliffs!)
+  { axis: 'x', coord: -206, lowPos: -824, highPos: -780, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT },
+  { axis: 'x', coord: -206, lowPos: 864, highPos: 820, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT },
+  { axis: 'x', coord: 210, lowPos: -864, highPos: -820, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT },
+  { axis: 'x', coord: 210, lowPos: 824, highPos: 780, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT },
+  { axis: 'z', coord: 210, lowPos: -504, highPos: -460, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT },
+  { axis: 'z', coord: 210, lowPos: 884, highPos: 840, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT },
+  { axis: 'z', coord: -210, lowPos: -504, highPos: -460, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT },
+  { axis: 'z', coord: -210, lowPos: 884, highPos: 840, width: HIGHWAY_WIDTH, height: HIGHWAY_HEIGHT },
   // MEX East parallel side slip-ramp (outside highway deck & piers, connects via east merge apron)
   {
     axis: 'z',
@@ -461,9 +532,13 @@ export const LANDMARK_DESTINATIONS: LandmarkDestination[] = [
   { id: 'police_stn', name: 'Balai Polis PDRM', district: 'Police HQ', x: 128, y: 0, z: -270, yaw: Math.PI / 2, color: '#3b82f6', group: 'landmark' },
   { id: 'fire_stn', name: 'Balai Bomba KL', district: 'Fire & Rescue', x: 248, y: 0, z: -90, yaw: Math.PI / 2, color: '#ef4444', group: 'landmark' },
   { id: 'school', name: 'SMK Bukit Bintang', district: 'School Zone · Bonggol', x: 248, y: 0, z: 90, yaw: Math.PI / 2, color: '#22d3ee', group: 'landmark' },
+  { id: 'kuen_cheng', name: 'SMK Kuen Cheng 坤成中学', district: 'Jalan Syed Putra · High School', x: KUEN_CHENG_POS.x + 28, y: 0, z: KUEN_CHENG_POS.z, yaw: -Math.PI / 2, color: '#3b82f6', group: 'landmark' },
   { id: 'oprus', name: 'Oprus Showroom', district: 'Exotics & Luxury SUVs (Free)', x: OPRUS_SHOWROOM_POS.x, y: 0, z: OPRUS_SHOWROOM_POS.z + 21, yaw: Math.PI, color: '#d4af37', group: 'landmark' },
   { id: 'rahmah', name: 'Rahmah Auto', district: 'Affordable Cars (Free)', x: RAHMAH_AUTO_POS.x, y: 0, z: RAHMAH_AUTO_POS.z + 21, yaw: Math.PI, color: '#10b981', group: 'landmark' },
   { id: 'my_plot', name: 'My Property Plot', district: 'Build & Enter Any House', x: CUSTOM_PLOT_POS.x, y: 0, z: CUSTOM_PLOT_POS.z + 24, yaw: Math.PI, color: '#fbbf24', group: 'landmark' },
+  { id: 'kl_football_field', name: 'KL Football Field (NYE 2027)', district: 'Countdown · Concert · Bazaar', x: KL_FOOTBALL_FIELD_POS.x, y: 0, z: KL_FOOTBALL_FIELD_POS.z - 28, yaw: 0, color: '#22c55e', group: 'landmark' },
+  { id: 'masjid_jamek', name: 'Masjid Jamek KL', district: 'River of Life Confluence', x: MASJID_JAMEK_POS.x + 28, y: 0, z: MASJID_JAMEK_POS.z, yaw: -Math.PI / 2, color: '#f59e0b', group: 'landmark' },
+  { id: 'river_klang', name: 'Sungai Klang Riverwalk', district: 'Waterfront Bridges & Blue Pool', x: 0, y: 0, z: KL_RIVER_SOUTH_Z - 14, yaw: 0, color: '#0ea5e9', group: 'landmark' },
   { id: 'kl_cny_circuit', name: 'KL CNY Circuit', district: 'Prototype Race Track · AI / Solo', x: -20, y: 0, z: -612, yaw: Math.PI / 2, color: '#ef4444', group: 'landmark' },
   { id: 'ttdi', name: 'Taman TTDI', district: 'Perumahan Terrace', x: -242, y: 0, z: -280, yaw: -Math.PI / 2, color: '#34d399', group: 'taman' },
   { id: 'hartamas', name: 'Taman Sri Hartamas', district: 'Gated Bungalows', x: 242, y: 0, z: -280, yaw: Math.PI / 2, color: '#2dd4bf', group: 'taman' },
@@ -485,9 +560,13 @@ export function getDistrictName(x: number, z: number): string {
   if (Math.hypot(x - POLICE_STATION_POS.x, z - POLICE_STATION_POS.z) < 24) return 'Balai Polis · PDRM';
   if (Math.hypot(x - FIRE_STATION_POS.x, z - FIRE_STATION_POS.z) < 24) return 'Balai Bomba & Penyelamat';
   if (Math.hypot(x - SCHOOL_POS.x, z - SCHOOL_POS.z) < 26) return 'SMK Bukit Bintang · School Zone';
+  if (Math.hypot(x - KUEN_CHENG_POS.x, z - KUEN_CHENG_POS.z) < 30) return 'Kuen Cheng High School · 坤成中学';
   if (Math.hypot(x - OPRUS_SHOWROOM_POS.x, z - OPRUS_SHOWROOM_POS.z) < 26) return 'Oprus Showroom · Luxury Motors';
   if (Math.hypot(x - RAHMAH_AUTO_POS.x, z - RAHMAH_AUTO_POS.z) < 26) return 'Rahmah Auto · KL Sentral';
   if (Math.hypot(x - CUSTOM_PLOT_POS.x, z - CUSTOM_PLOT_POS.z) < 30) return 'My Property Plot · Custom Estate';
+  if (Math.hypot(x - KL_FOOTBALL_FIELD_POS.x, z - KL_FOOTBALL_FIELD_POS.z) < 32) return 'KL Football Field · NYE 2027';
+  if (Math.hypot(x - MASJID_JAMEK_POS.x, z - MASJID_JAMEK_POS.z) < 36) return 'Masjid Jamek · River of Life';
+  if (Math.abs(x - KL_RIVER_KLANG_X) < 18 || (x >= KL_RIVER_KLANG_X && Math.abs(z - KL_RIVER_SOUTH_Z) < 18)) return 'Sungai Klang · Riverwalk';
   if (Math.abs(z - (-206)) < 12) return 'AKLEH Elevated Highway';
   if (Math.abs(z - 210) < 12) return 'Federal Highway · F2';
   if (Math.abs(x - 210) < 12) return 'MEX Expressway · E20';
@@ -604,7 +683,7 @@ export function createCityBuildings(): BuildingDef[] {
     { name: 'Capsquare Retail', x: -102, z: 15, w: 16, d: 11, h: 18, style: 'mall', baseColor: 0xede6da, accentColor: 0x3b424c, signText: 'CAP SQUARE', signColor: '#334155', maxHp: 150 },
     { name: 'Petaling Street Row', x: -78, z: 194, w: 16, d: 12, h: 12, style: 'shophouse', baseColor: 0xedd3b8, accentColor: 0x991b1b, signText: 'CHINATOWN', signColor: '#b91c1c', maxHp: 110 },
     { name: 'Central Market Wing', x: -105, z: 90, w: 14, d: 18, h: 14, style: 'shophouse', baseColor: 0xc8e4f0, accentColor: 0x0369a1, signText: 'CENTRAL MARKET', signColor: '#0284c7', maxHp: 125 },
-    { name: 'SOGO KL Mall', x: -150, z: -100, w: 22, d: 18, h: 24, style: 'mall', baseColor: 0xebe6de, accentColor: 0x1e3a5f, signText: 'SOGO KL', signColor: '#1d4ed8', maxHp: 220 },
+    { name: 'SOGO KL Mall', x: -270, z: -150, w: 22, d: 18, h: 24, style: 'mall', baseColor: 0xebe6de, accentColor: 0x1e3a5f, signText: 'SOGO KL', signColor: '#1d4ed8', maxHp: 220 },
     { name: 'Dang Wangi Flats', x: -156, z: -30, w: 18, d: 16, h: 26, style: 'office', baseColor: 0xdfe3e6, accentColor: 0x475569, signText: 'DANG WANGI', signColor: '#475569', maxHp: 170 },
     { name: 'Sentral Suites A', x: -210, z: 270, w: 20, d: 16, h: 52, style: 'glass_blue', baseColor: 0xcbdce8, accentColor: 0x1e3a5f, signText: 'SENTRAL SUITES', signColor: '#1e40af', maxHp: 290 },
     { name: 'KL Sentral Tower', x: -210, z: 330, w: 22, d: 18, h: 60, style: 'glass_teal', baseColor: 0xc8e2e6, accentColor: 0x0f766e, signText: 'KL SENTRAL', signColor: '#0f766e', maxHp: 330 },
@@ -624,27 +703,231 @@ export function createCityBuildings(): BuildingDef[] {
     { name: 'Jalan Ipoh Row', x: -330, z: -150, w: 18, d: 14, h: 16, style: 'shophouse', baseColor: 0xe8d5be, accentColor: 0x7f1d1d, signText: 'JALAN IPOH', signColor: '#991b1b', maxHp: 130 },
     { name: 'Sentul Depot', x: -150, z: -274, w: 22, d: 16, h: 15, style: 'shophouse', baseColor: 0xdccbb5, accentColor: 0x5c3c2a, signText: 'SENTUL DEPOT', signColor: '#92400e', maxHp: 150 },
     { name: 'Setiawangsa Mall', x: 206, z: -270, w: 22, d: 16, h: 22, style: 'mall', baseColor: 0xeee8dc, accentColor: 0x14532d, signText: 'SETIAWANGSA', signColor: '#15803d', maxHp: 180 },
+
+    // Newly Expanded Greater KL Outer Districts (clear of rivers, Masjid Jamek & KL Football Field!)
+    { name: 'Setapak Sentral', x: -90, z: -390, w: 24, d: 20, h: 28, style: 'mall', baseColor: 0xede6d9, accentColor: 0x3b424c, signText: 'SETAPAK SENTRAL', signColor: '#1d4ed8', maxHp: 210 },
+    { name: 'Kepong Metro', x: -270, z: -390, w: 26, d: 22, h: 44, style: 'glass_teal', baseColor: 0xcbe2e6, accentColor: 0x164e63, signText: 'KEPONG METRO', signColor: '#0e7490', maxHp: 260 },
+    { name: 'Sentul East Suites', x: 90, z: -390, w: 24, d: 20, h: 52, style: 'glass_blue', baseColor: 0xc9dbe8, accentColor: 0x1e3a5f, signText: 'SENTUL EAST', signColor: '#1e40af', maxHp: 280 },
+    { name: 'Melawati Mall', x: 270, z: -390, w: 26, d: 22, h: 26, style: 'mall', baseColor: 0xf0e9dd, accentColor: 0x14532d, signText: 'MELAWATI MALL', signColor: '#15803d', maxHp: 220 },
+    { name: 'Ampang Waterfront', x: 390, z: -270, w: 22, d: 24, h: 42, style: 'glass_bronze', baseColor: 0xe3d6c4, accentColor: 0x453528, signText: 'AMPANG WATERFRONT', signColor: '#92400e', maxHp: 260 },
+    { name: 'Ulu Kelang Heights', x: 390, z: -150, w: 22, d: 22, h: 56, style: 'glass_blue', baseColor: 0xc8dceb, accentColor: 0x1e3a5f, signText: 'ULU KELANG', signColor: '#1d4ed8', maxHp: 300 },
+    { name: 'Pandan Perdana', x: 390, z: -30, w: 22, d: 22, h: 48, style: 'glass_teal', baseColor: 0xc8e0e3, accentColor: 0x0f766e, signText: 'PANDAN PERDANA', signColor: '#0f766e', maxHp: 280 },
+    { name: 'Taman Maluri East', x: 390, z: 90, w: 22, d: 22, h: 38, style: 'office', baseColor: 0xe2e6ea, accentColor: 0x334155, signText: 'TAMAN MALURI', signColor: '#475569', maxHp: 230 },
+    { name: 'Cheras Perdana', x: 390, z: 210, w: 24, d: 22, h: 46, style: 'glass_bronze', baseColor: 0xe2d4c1, accentColor: 0x453528, signText: 'CHERAS PERDANA', signColor: '#b45309', maxHp: 260 },
+    { name: 'Kuchai Lama Plaza', x: 390, z: 330, w: 24, d: 22, h: 34, style: 'mall', baseColor: 0xebe6dd, accentColor: 0x7c2d12, signText: 'KUCHAI LAMA', signColor: '#b91c1c', maxHp: 220 },
+    { name: 'Sungai Besi Tower', x: 150, z: 330, w: 24, d: 22, h: 54, style: 'glass_blue', baseColor: 0xcadce8, accentColor: 0x1e3a5f, signText: 'SUNGAI BESI', signColor: '#1d4ed8', maxHp: 290 },
+    { name: 'Bangsar South', x: -450, z: 270, w: 24, d: 22, h: 62, style: 'glass_teal', baseColor: 0xc8e2e6, accentColor: 0x155e75, signText: 'BANGSAR SOUTH', signColor: '#0e7490', maxHp: 320 },
+    { name: 'Damansara Heights', x: -450, z: -150, w: 22, d: 24, h: 50, style: 'glass_bronze', baseColor: 0xe5d7c4, accentColor: 0x453528, signText: 'DAMANSARA HTS', signColor: '#92400e', maxHp: 270 },
+    { name: 'Pantai Hillpark', x: -450, z: 150, w: 22, d: 24, h: 44, style: 'glass_blue', baseColor: 0xcbdde8, accentColor: 0x1e3a5f, signText: 'PANTAI HILLPARK', signColor: '#1e40af', maxHp: 250 },
+    { name: 'Bukit Jalil South', x: -90, z: 450, w: 26, d: 22, h: 36, style: 'mall', baseColor: 0xeee8dc, accentColor: 0x15803d, signText: 'BUKIT JALIL', signColor: '#15803d', maxHp: 240 },
+    { name: 'Desa Petaling', x: 210, z: 450, w: 24, d: 22, h: 42, style: 'office', baseColor: 0xdfe4e8, accentColor: 0x334155, signText: 'DESA PETALING', signColor: '#334155', maxHp: 230 },
   ];
 
   defs.forEach((d, idx) => {
     b.push({ ...d, id: `bldg_${idx}`, destructible: true });
   });
 
-  // Distant horizon skyline towers wrapping the massive Greater KL basin
+  // Procedural dense real-KL urban infill filling every empty block across -570..+570
+  // (marked destructible: false so mergeStaticCitySubtree batches ALL infill into minimal draw calls!)
+  let seed = 19082027;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  const districtSigns = [
+    ['BRICKFIELDS', '#c2410c'],
+    ['CHOW KIT', '#b91c1c'],
+    ['PUDU KL', '#9a3412'],
+    ['KG. BARU', '#0f766e'],
+    ['AMPANG', '#1d4ed8'],
+    ['SETAPAK', '#15803d'],
+    ['SENTUL', '#475569'],
+    ['KEPONG', '#0e7490'],
+    ['CHERAS', '#b45309'],
+    ['BANGSAR', '#6d28d9'],
+    ['SEPUTEH', '#0369a1'],
+    ['BUKIT JALIL', '#15803d'],
+    ['MONT KIARA', '#1e3a5f'],
+    ['DESA PARKCITY', '#0f766e'],
+    ['WANGSA MAJU', '#1d4ed8'],
+    ['KUCHAI LAMA', '#b91c1c'],
+    ['SEGAMBUT', '#334155'],
+    ['DAMANSARA', '#7c2d12'],
+    ['SRI PETALING', '#0e7490'],
+    ['SUNGAI BESI', '#1e40af'],
+    ['TITIWANGSA', '#92400e'],
+    ['TAMAN MALURI', '#334155'],
+    ['PANTAI DALAM', '#1d4ed8'],
+    ['PANDAN INDAH', '#0f766e'],
+  ] as const;
+  const styles: BuildingDef['style'][] = ['glass_blue', 'glass_teal', 'glass_bronze', 'shophouse', 'office', 'mall'];
+  const baseColors = [0xcadce8, 0xc8e0e3, 0xe3d6c4, 0xebdac4, 0xdce2e8, 0xeee9df, 0xd5dfe8, 0xe5d8c8];
+  const accentColors = [0x1e3a5f, 0x0f766e, 0x453528, 0x7c2d12, 0x334155, 0x155e75, 0x7f1d1d, 0x14532d];
+
+  const reservedCenters: Array<[number, number, number]> = [
+    [PETRONAS_POS.x, PETRONAS_POS.z, 34],
+    [KL_TOWER_POS.x, KL_TOWER_POS.z, 30],
+    [MERDEKA_118_POS.x, MERDEKA_118_POS.z, 30],
+    [EXCHANGE_106_POS.x, EXCHANGE_106_POS.z, 30],
+    [TRX_MALL_POS.x, TRX_MALL_POS.z, 26],
+    [PAVILION_KL_POS.x, PAVILION_KL_POS.z, 28],
+    [LOT_10_POS.x, LOT_10_POS.z, 24],
+    [MENARA_MAYBANK_POS.x, MENARA_MAYBANK_POS.z, 24],
+    [MENARA_TM_POS.x, MENARA_TM_POS.z, 24],
+    [ILHAM_TOWER_POS.x, ILHAM_TOWER_POS.z, 24],
+    [BERJAYA_TS_POS.x, BERJAYA_TS_POS.z, 28],
+    [OPEN_PARKING_LOT_POS.x, OPEN_PARKING_LOT_POS.z, 30],
+    [POLICE_STATION_POS.x, POLICE_STATION_POS.z, 30],
+    [FIRE_STATION_POS.x, FIRE_STATION_POS.z, 30],
+    [SCHOOL_POS.x, SCHOOL_POS.z, 30],
+    [KUEN_CHENG_POS.x, KUEN_CHENG_POS.z, 32],
+    [OPRUS_SHOWROOM_POS.x, OPRUS_SHOWROOM_POS.z, 30],
+    [RAHMAH_AUTO_POS.x, RAHMAH_AUTO_POS.z, 30],
+    [CUSTOM_PLOT_POS.x, CUSTOM_PLOT_POS.z, 32],
+    [KL_FOOTBALL_FIELD_POS.x, KL_FOOTBALL_FIELD_POS.z, 32],
+    [MASJID_JAMEK_POS.x, MASJID_JAMEK_POS.z, 36],
+  ];
+
+  const isBlockOccupied = (cx: number, cz: number): boolean => {
+    // Keep the entire KL CNY Race Track apron (-270..270, -920..-520) completely clear of buildings!
+    if (cx > -296 && cx < 296 && cz > -945 && cz < -485) return true;
+    // Keep KLCC Park & Lake Symphony clear
+    if (cx > KLCC_PARK_BOUNDS.minX - 24 && cx < KLCC_PARK_BOUNDS.maxX + 24 && cz > KLCC_PARK_BOUNDS.minZ - 24 && cz < KLCC_PARK_BOUNDS.maxZ + 24) return true;
+    // Keep rivers & canal banks completely open
+    if (Math.abs(cx - KL_RIVER_KLANG_X) < 30) return true;
+    if (cx <= KL_RIVER_KLANG_X && Math.abs(cz - KL_RIVER_GOMBAK_Z) < 28) return true;
+    if (cx >= KL_RIVER_KLANG_X && Math.abs(cz - KL_RIVER_SOUTH_Z) < 28) return true;
+    // Keep elevated highways & slip-ramp corridors clear
+    for (const h of HIGHWAY_SEGMENTS) {
+      if (h.axis === 'x' && Math.abs(cz - h.coord) < 28 && cx > h.min - 48 && cx < h.max + 48) return true;
+      if (h.axis === 'z' && Math.abs(cx - h.coord) < 28 && cz > h.min - 48 && cz < h.max + 48) return true;
+    }
+    // Keep Taman-Taman Perumahan compounds clear
+    for (const t of TAMAN_SUBURBS) {
+      if (Math.abs(cx - t.centerX) < t.width * 0.5 + 22 && Math.abs(cz - t.centerZ) < t.depth * 0.5 + 22) return true;
+    }
+    // Keep hero landmarks & civic venues clear
+    for (const [rx, rz, rad] of reservedCenters) {
+      if (Math.hypot(cx - rx, cz - rz) < rad + 18) return true;
+    }
+    // Keep existing named buildings clear
+    for (const d of defs) {
+      if (Math.abs(cx - d.x) < d.w * 0.5 + 24 && Math.abs(cz - d.z) < d.d * 0.5 + 24) return true;
+    }
+    return false;
+  };
+
+  let infillIdx = 0;
+  for (let bx = -570; bx <= 570; bx += 60) {
+    for (let bz = -570; bz <= 570; bz += 60) {
+      // Skip corners outside rounded city basin slightly for organic skyline
+      if (Math.hypot(bx, bz) > 770) continue;
+      if (isBlockOccupied(bx, bz)) continue;
+      const distCenter = Math.hypot(bx, bz);
+      const isOuter = distCenter > 420;
+      const pattern = rand();
+      const [signLabel, signCol] = districtSigns[Math.floor(rand() * districtSigns.length)];
+
+      if (pattern < 0.34) {
+        // Dense row of 2 wide shophouse/office slabs filling the block edge-to-edge
+        for (const ox of [-11.5, 11.5]) {
+          const si = Math.floor(rand() * 3) + 3; // shophouse/office/mall
+          const ci = Math.floor(rand() * baseColors.length);
+          b.push({
+            id: `inf_${infillIdx++}`,
+            name: `${signLabel} Block`,
+            x: bx + ox,
+            z: bz + (rand() - 0.5) * 3,
+            w: 19 + rand() * 3,
+            d: 34 + rand() * 8,
+            h: isOuter ? 16 + rand() * 24 : 18 + rand() * 30,
+            style: styles[si],
+            baseColor: baseColors[ci],
+            accentColor: accentColors[ci],
+            signText: ox < 0 ? signLabel : undefined,
+            signColor: signCol,
+            maxHp: 99999,
+            destructible: false,
+          });
+        }
+      } else if (pattern < 0.68) {
+        // Twin Kuala Lumpur high-rise condo / commercial towers on a podium
+        for (const oz of [-11.5, 11.5]) {
+          const si = Math.floor(rand() * 3); // glass_blue/teal/bronze
+          const ci = Math.floor(rand() * baseColors.length);
+          const tall = isOuter ? 28 + rand() * 36 : 36 + rand() * 44;
+          b.push({
+            id: `inf_${infillIdx++}`,
+            name: `${signLabel} Residences`,
+            x: bx + (rand() - 0.5) * 4,
+            z: bz + oz,
+            w: 32 + rand() * 8,
+            d: 18 + rand() * 3,
+            h: tall,
+            style: styles[si],
+            baseColor: baseColors[ci],
+            accentColor: accentColors[ci],
+            signText: oz < 0 ? signLabel : undefined,
+            signColor: signCol,
+            maxHp: 99999,
+            destructible: false,
+          });
+        }
+      } else {
+        // 4-corner compact urban KL neighborhood block (bustling realistic density!)
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const si = Math.floor(rand() * styles.length);
+            const ci = Math.floor(rand() * baseColors.length);
+            const h = si === 3 ? 12 + rand() * 10 : 20 + rand() * (isOuter ? 26 : 38);
+            b.push({
+              id: `inf_${infillIdx++}`,
+              name: `${signLabel} Plaza`,
+              x: bx + sx * 11.8,
+              z: bz + sz * 11.8,
+              w: 18.5 + rand() * 2.5,
+              d: 18.5 + rand() * 2.5,
+              h,
+              style: styles[si],
+              baseColor: baseColors[ci],
+              accentColor: accentColors[ci],
+              signText: sx === -1 && sz === -1 ? signLabel : undefined,
+              signColor: signCol,
+              maxHp: 99999,
+              destructible: false,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // Distant horizon skyline towers OUTSIDE the Ring Road (±600), roads, highways & framing the KL CNY Race Track perimeter (never on the track!)
   const skylineRing: Array<[number, number, number, number, number, BuildingDef['style']]> = [
-    [388, -280, 28, 28, 98, 'glass_blue'],
-    [392, -120, 30, 26, 122, 'glass_teal'],
-    [396, 45, 26, 30, 96, 'glass_bronze'],
-    [388, 130, 28, 26, 110, 'glass_blue'],
-    [220, 388, 28, 24, 96, 'glass_teal'],
-    [25, 392, 32, 26, 124, 'glass_blue'],
-    [-190, 388, 28, 24, 92, 'glass_bronze'],
-    [-388, 145, 28, 26, 102, 'glass_teal'],
-    [-392, 55, 26, 28, 116, 'glass_blue'],
-    [-388, -145, 30, 26, 108, 'glass_teal'],
-    [-210, -388, 28, 26, 118, 'glass_bronze'],
-    [15, -392, 30, 26, 112, 'glass_blue'],
-    [210, -388, 28, 24, 98, 'glass_teal'],
+    // East outer skyline (x = 655, clear of roads/highways/South Riverwalk)
+    [655, -390, 32, 30, 118, 'glass_blue'],
+    [655, -145, 34, 30, 146, 'glass_teal'],
+    [655, 115, 30, 34, 116, 'glass_bronze'],
+    [655, 290, 32, 30, 128, 'glass_blue'],
+    // South outer skyline (z = 655, clear of x = 0 outbound road & MEX/SPRINT)
+    [335, 655, 32, 28, 112, 'glass_teal'],
+    [95, 655, 36, 30, 142, 'glass_blue'],
+    [-335, 655, 32, 28, 108, 'glass_bronze'],
+    // West outer skyline (x = -655, clear of Sungai Gombak z = -30, z = 0 outbound & AKLEH/Federal)
+    [-655, 285, 32, 30, 124, 'glass_teal'],
+    [-655, 95, 30, 32, 134, 'glass_blue'],
+    [-655, -145, 34, 30, 126, 'glass_teal'],
+    [-655, -390, 32, 30, 112, 'glass_bronze'],
+    // KL CNY Race Track Perimeter Skyline (surrounding west, east & north strictly outside [-270..270, -920..-520] & clear of x=-300 outbound road!)
+    [-345, -670, 30, 28, 92, 'glass_bronze'],
+    [-345, -790, 32, 28, 108, 'glass_blue'],
+    [-345, -900, 30, 28, 84, 'glass_teal'],
+    [315, -660, 32, 28, 114, 'glass_teal'],
+    [315, -780, 34, 30, 132, 'glass_blue'],
+    [315, -900, 30, 28, 96, 'glass_bronze'],
+    [-160, -965, 34, 28, 86, 'glass_teal'],
+    [0, -965, 38, 30, 102, 'glass_blue'],
+    [160, -965, 34, 28, 88, 'glass_bronze'],
   ];
 
   skylineRing.forEach(([x, z, w, d, h, style], idx) => {

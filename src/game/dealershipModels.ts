@@ -4,6 +4,7 @@ import type { DeformableMesh, InteriorRoomRig, VehicleRig } from './models';
 import type { ProceduralTexturePack } from './textures';
 import { buildHollowTireGeometry, buildRimSpokesGroup } from './rims';
 import { makeLicensePlateTexture } from './licensePlate';
+import { buildRealisticInteriorCabin } from './carInterior';
 import type { BumperStyle, LicensePlateStyle, SpoilerStyle } from './types';
 
 function makeTextCanvasTex(
@@ -580,7 +581,10 @@ interface BodyStation {
  * Builds a smooth, closed, outward-wound lofted automotive BufferGeometry from
  * longitudinal cross-section stations (front +Z -> rear -Z).
  */
-function buildLoftedShell(stations: BodyStation[]): THREE.BufferGeometry {
+function buildLoftedShell(
+  stations: BodyStation[],
+  cabinCutout?: { rearZ: number; frontZ: number; floorY: number },
+): THREE.BufferGeometry {
   const ringPts = 12;
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -592,6 +596,12 @@ function buildLoftedShell(stations: BodyStation[]): THREE.BufferGeometry {
     const crown = s.crown ?? 0.03;
     const vCoord = i / Math.max(1, stations.length - 1);
 
+    const inCabin =
+      cabinCutout && s.z > cabinCutout.rearZ + 0.14 && s.z < cabinCutout.frontZ - 0.14;
+    const innerY = inCabin ? cabinCutout.floorY : s.deckY;
+    const innerW = inCabin ? s.beltW * 0.88 : dw;
+    const innerCrown = inCabin ? 0 : crown;
+
     // CCW around +Z (viewed from front looking toward -Z):
     // 0: bottom-center, 1..5: right side going up, 6: top-center, 7..11: left side going down
     const ring: Array<[number, number]> = [
@@ -599,11 +609,11 @@ function buildLoftedShell(stations: BodyStation[]): THREE.BufferGeometry {
       [s.botW * 0.92, s.botY + 0.02],
       [s.midW, s.midY],
       [s.beltW, s.beltY],
-      [dw, s.deckY],
-      [dw * 0.48, s.deckY + crown * 0.75],
-      [0, s.deckY + crown],
-      [-dw * 0.48, s.deckY + crown * 0.75],
-      [-dw, s.deckY],
+      [innerW, innerY],
+      [innerW * 0.48, innerY + innerCrown * 0.75],
+      [0, innerY + innerCrown],
+      [-innerW * 0.48, innerY + innerCrown * 0.75],
+      [-innerW, innerY],
       [-s.beltW, s.beltY],
       [-s.midW, s.midY],
       [-s.botW * 0.92, s.botY + 0.02],
@@ -1440,7 +1450,11 @@ export function buildDealershipVehicleModel(
 
   // ---- 1. SCULPTED LOFTED REALISTIC MAIN BODY ----
   const smoothBodyStations = subdivideStations(m.bodyStations, m.smoothSteps ?? 2);
-  const bodyGeo = buildLoftedShell(smoothBodyStations);
+  const bodyGeo = buildLoftedShell(smoothBodyStations, {
+    rearZ: m.cabinRearZ,
+    frontZ: m.cabinFrontZ,
+    floorY: m.groundClearance + 0.04,
+  });
   const bodyMesh = new THREE.Mesh(bodyGeo, paintMat);
   bodyMesh.castShadow = true;
   bodyMesh.receiveShadow = true;
@@ -1761,40 +1775,40 @@ export function buildDealershipVehicleModel(
   }
 
   // ---- 3. REALISTIC RHD INTERIOR CABIN ----
-  const seatMat = new THREE.MeshStandardMaterial({ color: m.seatHex, roughness: 0.72, metalness: 0.08 });
-  const dashMat = new THREE.MeshStandardMaterial({ color: 0x161920, roughness: 0.65, metalness: 0.15 });
-  const dashZ = m.isHyper ? 0.56 : m.cabinFrontZ - 0.36;
-  const dash = new THREE.Mesh(new THREE.BoxGeometry(m.width * 0.72, 0.22, 0.42), dashMat);
-  dash.position.set(0, m.beltY - 0.05, dashZ);
-  bodyGroup.add(dash);
-
-  const navScreen = new THREE.Mesh(
-    new THREE.BoxGeometry(0.3, 0.13, 0.03),
-    new THREE.MeshBasicMaterial({ color: 0x0ea5e9 }),
-  );
-  navScreen.position.set(0, m.beltY + 0.06, dashZ - 0.16);
-  bodyGroup.add(navScreen);
-
-  const steeringWheel = new THREE.Group();
-  steeringWheel.position.set(-0.36, m.beltY + 0.04, dashZ - 0.26);
-  steeringWheel.rotation.x = -0.35;
-  steeringWheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.02, 8, 18), trimMat));
-  const swHub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 10), chromeMat);
-  swHub.rotation.x = Math.PI / 2;
-  steeringWheel.add(swHub);
-  bodyGroup.add(steeringWheel);
-
-  [-0.36, 0.36].forEach((sx) => {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.13, 0.44), seatMat);
-    base.position.set(sx, m.groundClearance + 0.24, m.isHyper ? -0.18 : 0.02);
-    bodyGroup.add(base);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.52, 0.11), seatMat);
-    back.position.set(sx, m.groundClearance + 0.52, m.isHyper ? -0.36 : -0.16);
-    back.rotation.x = -0.22;
-    bodyGroup.add(back);
+  const dashZ = m.isHyper ? 0.56 : m.cabinFrontZ - 0.34;
+  const driverX = -0.36;
+  const seatZ = m.isHyper ? -0.14 : dashZ - 0.74;
+  const cabinAccent =
+    options?.underglowHex ??
+    (type === 'hellcat' || type === 'myvi_rs' || type === 'city' ? 0xf43f5e : type === 'artera' ? 0x38bdf8 : 0x60a5fa);
+  const wsTopZ = m.isHyper ? 0.36 : m.glassStations[1]?.z ?? m.roofZ + m.roofLen * 0.45;
+  const { steeringWheel } = buildRealisticInteriorCabin({
+    target: bodyGroup,
+    width: m.width,
+    cabinFrontZ: m.cabinFrontZ,
+    cabinRearZ: m.cabinRearZ,
+    floorY: m.groundClearance + 0.08,
+    dashY: m.beltY - 0.04,
+    dashZ,
+    roofY: m.roofY,
+    wsTopZ,
+    driverX,
+    seatHex: m.seatHex,
+    accentHex: cabinAccent,
+    ambientHex: options?.underglowHex ?? (m.isHyper ? 0x38bdf8 : type === 'hellcat' ? 0xf43f5e : 0x38bdf8),
+    sportMode: m.isHyper || type === 'hellcat' || type === 'myvi_rs' || type === 's70' || options?.versionId === 'rs',
+    isCoupe: type === 'hellcat',
+    isHyper: m.isHyper,
+    hasRearBench: !m.isHyper && type !== 'hellcat',
+    chromeMat,
+    pianoMat: glossBlackMat,
   });
 
-  const driverEyeLocal = new THREE.Vector3(-0.36, m.roofY - 0.22, m.isHyper ? -0.14 : -0.06);
+  const driverEyeLocal = new THREE.Vector3(
+    driverX,
+    Math.min(m.roofY - 0.22, (m.beltY - 0.04) + 0.31),
+    m.isHyper ? seatZ + 0.02 : dashZ - 0.8,
+  );
 
   // ---- 4. SIDE MIRRORS & DOOR HANDLES ----
   [-1, 1].forEach((side) => {

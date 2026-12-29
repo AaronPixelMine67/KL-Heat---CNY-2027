@@ -273,6 +273,16 @@ export interface HudSnapshot {
   activeShop: ActiveShopState | null;
   shopMenuOpen: boolean;
   ownedShopItems: Record<string, number>;
+  nyeEvent: NyeEventHudState | null;
+}
+
+export interface NyeEventHudState {
+  active: boolean;
+  isMidnight: boolean;
+  countdownLabel: string;
+  singerName: string;
+  nearbyStallName: string | null;
+  clockText: string;
 }
 
 export interface ActiveShopItemView {

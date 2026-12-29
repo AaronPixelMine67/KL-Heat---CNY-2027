@@ -126,6 +126,7 @@ const INITIAL_HUD: HudSnapshot = {
   activeShop: null,
   shopMenuOpen: false,
   ownedShopItems: {},
+  nyeEvent: null,
 };
 
 export default function App() {
@@ -238,6 +239,8 @@ export default function App() {
   const handleSetTimeHour = (h: number) => engineRef.current?.setTimeHour(h);
   const handleToggleFireworks = () => engineRef.current?.toggleFireworks();
   const handleLaunchMidnightFireworks = () => engineRef.current?.triggerMidnightFireworks();
+  const handleJumpToNyeCountdown = () => engineRef.current?.jumpToNyeCountdown();
+  const handleTriggerNyeMidnight = () => engineRef.current?.triggerNyeMidnight();
   const handleTeleport = (id: string) => engineRef.current?.teleportTo(id);
   const handleEnterInterior = (id: InteriorId) => engineRef.current?.enterInterior(id);
   const handleExitInterior = () => engineRef.current?.exitInterior();
@@ -401,6 +404,8 @@ export default function App() {
               onSetIndicator={handleSetIndicator}
               onToggleGarage={() => setGarageOpen((prev) => !prev)}
               onToggleShop={handleToggleShop}
+              onJumpToNyeCountdown={handleJumpToNyeCountdown}
+              onTriggerNyeMidnight={handleTriggerNyeMidnight}
             />
           )}
         </>
@@ -500,6 +505,8 @@ export default function App() {
         active={hud.phase === 'playing'}
         muted={hud.muted}
         onToggleMute={handleToggleMute}
+        inVehicle={hud.inVehicle}
+        vehicleName={hud.vehicleName}
       />
 
       {/* Interactive Full-City Kuala Lumpur Map */}

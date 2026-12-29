@@ -595,6 +595,148 @@ export class SoundEngine {
     });
   }
 
+  public playNyeConcertBeat(distanceGain = 1, midnight = false, step = 0): void {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    const vol = Math.min(1, Math.max(0, distanceGain));
+    if (vol < 0.03) return;
+    const now = this.ctx.currentTime;
+
+    // Punchy pop-EDM kick on every beat
+    const kick = this.ctx.createOscillator();
+    const kGain = this.ctx.createGain();
+    kick.type = 'sine';
+    kick.frequency.setValueAtTime(142, now);
+    kick.frequency.exponentialRampToValueAtTime(42, now + 0.14);
+    kGain.gain.setValueAtTime(0.18 * vol, now);
+    kGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    kick.connect(kGain);
+    kGain.connect(this.ctx.destination);
+    kick.start(now);
+    kick.stop(now + 0.2);
+
+    // Bright synth chord / vocal melody line (uplifting pentatonic melody)
+    const melody = midnight
+      ? [523.25, 659.25, 783.99, 1046.5, 987.77, 783.99, 659.25, 783.99]
+      : [440.0, 523.25, 659.25, 587.33, 493.88, 523.25, 659.25, 783.99];
+    const bass = [130.81, 130.81, 146.83, 146.83, 164.81, 164.81, 196.0, 196.0];
+    const idx = step % melody.length;
+
+    const synth = this.ctx.createOscillator();
+    const sFilter = this.ctx.createBiquadFilter();
+    const sGain = this.ctx.createGain();
+    synth.type = 'triangle';
+    synth.frequency.setValueAtTime(melody[idx], now);
+    sFilter.type = 'lowpass';
+    sFilter.frequency.value = midnight ? 2800 : 2100;
+    sGain.gain.setValueAtTime(0.001, now);
+    sGain.gain.linearRampToValueAtTime((midnight ? 0.085 : 0.065) * vol, now + 0.025);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    synth.connect(sFilter);
+    sFilter.connect(sGain);
+    sGain.connect(this.ctx.destination);
+    synth.start(now);
+    synth.stop(now + 0.36);
+
+    // Warm bass pulse on even steps
+    if (step % 2 === 0) {
+      const bOsc = this.ctx.createOscillator();
+      const bGain = this.ctx.createGain();
+      bOsc.type = 'sawtooth';
+      const bFilt = this.ctx.createBiquadFilter();
+      bFilt.type = 'lowpass';
+      bFilt.frequency.value = 340;
+      bOsc.frequency.setValueAtTime(bass[Math.floor(idx / 1) % bass.length], now);
+      bGain.gain.setValueAtTime(0.075 * vol, now);
+      bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+      bOsc.connect(bFilt);
+      bFilt.connect(bGain);
+      bGain.connect(this.ctx.destination);
+      bOsc.start(now);
+      bOsc.stop(now + 0.34);
+    }
+
+    // Crisp offbeat hi-hat shimmer
+    if (this.noiseBuffer) {
+      const hat = this.ctx.createBufferSource();
+      hat.buffer = this.noiseBuffer;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 6500;
+      const hGain = this.ctx.createGain();
+      hGain.gain.setValueAtTime(0.032 * vol, now + 0.22);
+      hGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      hat.connect(hp);
+      hp.connect(hGain);
+      hGain.connect(this.ctx.destination);
+      hat.start(now + 0.22);
+      hat.stop(now + 0.3);
+    }
+  }
+
+  public playCountdownBeep(isZero = false, distanceGain = 1): void {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    const vol = Math.min(1, Math.max(0.15, distanceGain));
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = isZero ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(isZero ? 1046.5 : 880, now);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime((isZero ? 0.26 : 0.16) * vol, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (isZero ? 0.65 : 0.22));
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + (isZero ? 0.7 : 0.24));
+  }
+
+  public playMidnightFanfare(distanceGain = 1): void {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    const vol = Math.min(1, Math.max(0.2, distanceGain));
+    const now = this.ctx.currentTime;
+
+    // Jubilant C-major brass/chime fanfare chord
+    const notes = [261.63, 329.63, 392.0, 523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((f, i) => {
+      if (!this.ctx) return;
+      const t = now + i * 0.055;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i < 3 ? 'sawtooth' : 'triangle';
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.value = 2400;
+      osc.frequency.setValueAtTime(f, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.09 * vol, t + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 1.55);
+      osc.connect(filt);
+      filt.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 1.6);
+    });
+
+    // Warm crowd cheer noise swell
+    if (this.noiseBuffer) {
+      const cheer = this.ctx.createBufferSource();
+      cheer.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(920, now);
+      bp.Q.value = 0.65;
+      const cg = this.ctx.createGain();
+      cg.gain.setValueAtTime(0.001, now);
+      cg.gain.linearRampToValueAtTime(0.18 * vol, now + 0.35);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + 2.8);
+      cheer.connect(bp);
+      bp.connect(cg);
+      cg.connect(this.ctx.destination);
+      cheer.start(now);
+      cheer.stop(now + 2.9);
+    }
+  }
+
   public dispose(): void {
     this.stopTransitAnnouncement();
     try {

@@ -5,7 +5,18 @@ import {
   HIGHWAY_SEGMENTS,
   KLCC_LAKE_BOUNDS,
   KLCC_PARK_BOUNDS,
+  KL_FIELD_BOUNDS,
+  KL_RIVER_GOMBAK_HALF_W,
+  KL_RIVER_GOMBAK_Z,
+  KL_RIVER_KLANG_HALF_W,
+  KL_RIVER_KLANG_X,
+  KL_RIVER_SOUTH_HALF_W,
+  KL_RIVER_SOUTH_Z,
+  KUEN_CHENG_POS,
   LANDMARK_DESTINATIONS,
+  MASJID_JAMEK_POS,
+  OUTBOUND_ROAD_END,
+  RING_ROAD_COORD,
   ROAD_COORDS_X,
   ROAD_COORDS_Z,
   ROAD_WIDTH,
@@ -126,27 +137,107 @@ export function CityMapModal({
               fill="#196b80"
             />
 
-            {/* Arterial Road Grid */}
+            {/* River of Life Confluence: Sungai Klang, Sungai Gombak, South Riverwalk & Masjid Jamek */}
+            <rect
+              x={toMapX(KL_RIVER_KLANG_X - KL_RIVER_KLANG_HALF_W)}
+              y={toMapY(-WORLD_HALF_SIZE)}
+              width={KL_RIVER_KLANG_HALF_W * 2 * scale}
+              height={WORLD_HALF_SIZE * 2 * scale}
+              fill="#0284c7"
+              opacity={0.85}
+            />
+            <rect
+              x={toMapX(-WORLD_HALF_SIZE)}
+              y={toMapY(KL_RIVER_GOMBAK_Z - KL_RIVER_GOMBAK_HALF_W)}
+              width={(KL_RIVER_KLANG_X + WORLD_HALF_SIZE) * scale}
+              height={KL_RIVER_GOMBAK_HALF_W * 2 * scale}
+              fill="#0284c7"
+              opacity={0.85}
+            />
+            <rect
+              x={toMapX(KL_RIVER_KLANG_X)}
+              y={toMapY(KL_RIVER_SOUTH_Z - KL_RIVER_SOUTH_HALF_W)}
+              width={(WORLD_HALF_SIZE - KL_RIVER_KLANG_X) * scale}
+              height={KL_RIVER_SOUTH_HALF_W * 2 * scale}
+              fill="#0284c7"
+              opacity={0.85}
+            />
+            <rect
+              x={toMapX(MASJID_JAMEK_POS.x - 26)}
+              y={toMapY(MASJID_JAMEK_POS.z - 26)}
+              width={52 * scale}
+              height={52 * scale}
+              fill="#0ea5e9"
+              opacity={0.8}
+            />
+            <rect
+              x={toMapX(MASJID_JAMEK_POS.x - 14)}
+              y={toMapY(MASJID_JAMEK_POS.z - 14)}
+              width={28 * scale}
+              height={28 * scale}
+              fill="#fef3c7"
+              stroke="#b45309"
+              strokeWidth={1.2}
+            />
+
+            {/* KL Football Field (NYE 2027 Countdown Venue opposite My Property Plot!) */}
+            <rect
+              x={toMapX(KL_FIELD_BOUNDS.minX)}
+              y={toMapY(KL_FIELD_BOUNDS.minZ)}
+              width={(KL_FIELD_BOUNDS.maxX - KL_FIELD_BOUNDS.minX) * scale}
+              height={(KL_FIELD_BOUNDS.maxZ - KL_FIELD_BOUNDS.minZ) * scale}
+              fill="#15803d"
+              stroke="#fde047"
+              strokeWidth={1.4}
+            />
+
+            {/* Kuen Cheng High School (吉隆坡坤成中学) campus footprint */}
+            <rect
+              x={toMapX(KUEN_CHENG_POS.x - 23)}
+              y={toMapY(KUEN_CHENG_POS.z - 23)}
+              width={46 * scale}
+              height={46 * scale}
+              fill="#1e3a8a"
+              stroke="#ef4444"
+              strokeWidth={1.3}
+            />
+
+            {/* Arterial Road Grid ending flush into outer Ring Road (±600) */}
             {ROAD_COORDS_X.map((rx) => (
               <rect
                 key={`rx_${rx}`}
                 x={toMapX(rx - ROAD_WIDTH * 0.5)}
-                y={toMapY(-340)}
+                y={toMapY(-RING_ROAD_COORD)}
                 width={ROAD_WIDTH * scale}
-                height={680 * scale}
+                height={RING_ROAD_COORD * 2 * scale}
                 fill="#2b3340"
               />
             ))}
             {ROAD_COORDS_Z.map((rz) => (
               <rect
                 key={`rz_${rz}`}
-                x={toMapX(-340)}
+                x={toMapX(-RING_ROAD_COORD)}
                 y={toMapY(rz - ROAD_WIDTH * 0.5)}
-                width={680 * scale}
+                width={RING_ROAD_COORD * 2 * scale}
                 height={ROAD_WIDTH * scale}
                 fill="#2b3340"
               />
             ))}
+            {/* Completed Outer Perimeter Ring Road (±600) */}
+            <rect
+              x={toMapX(-RING_ROAD_COORD - ROAD_WIDTH * 0.5)}
+              y={toMapY(-RING_ROAD_COORD - ROAD_WIDTH * 0.5)}
+              width={(RING_ROAD_COORD * 2 + ROAD_WIDTH) * scale}
+              height={(RING_ROAD_COORD * 2 + ROAD_WIDTH) * scale}
+              fill="none"
+              stroke="#3b4452"
+              strokeWidth={Math.max(3, ROAD_WIDTH * scale)}
+            />
+            {/* Outbound Open-World Arterial Extensions */}
+            <rect x={toMapX(RING_ROAD_COORD)} y={toMapY(-ROAD_WIDTH * 0.5)} width={(OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale} height={ROAD_WIDTH * scale} fill="#334155" />
+            <rect x={toMapX(-OUTBOUND_ROAD_END)} y={toMapY(-ROAD_WIDTH * 0.5)} width={(OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale} height={ROAD_WIDTH * scale} fill="#334155" />
+            <rect x={toMapX(-ROAD_WIDTH * 0.5)} y={toMapY(RING_ROAD_COORD)} width={ROAD_WIDTH * scale} height={(OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale} fill="#334155" />
+            <rect x={toMapX(-300 - ROAD_WIDTH * 0.5)} y={toMapY(-OUTBOUND_ROAD_END)} width={ROAD_WIDTH * scale} height={(OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale} fill="#334155" />
 
             {/* Streetlamp warm glow pools along central boulevard & main avenues */}
             {streetLamps.map(([lx, lz], i) => (

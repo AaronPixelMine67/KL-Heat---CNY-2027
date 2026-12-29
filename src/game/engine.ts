@@ -12,8 +12,11 @@ import {
   HIGHWAY_SEGMENTS,
   KLCC_LAKE_BOUNDS,
   KLCC_PARK_BOUNDS,
+  KL_FOOTBALL_FIELD_POS,
   KL_TOWER_POS,
+  KUEN_CHENG_POS,
   LANDMARK_DESTINATIONS,
+  isInsideRiverWater,
   LOT_10_POS,
   MENARA_MAYBANK_POS,
   MENARA_TM_POS,
@@ -23,10 +26,12 @@ import {
   OPEN_PARKING_LOT_POS,
   PAVILION_KL_POS,
   OPRUS_SHOWROOM_POS,
+  OUTBOUND_ROAD_END,
   PETRONAS_POS,
   PLAZA_TOLS,
   POLICE_STATION_POS,
   RAHMAH_AUTO_POS,
+  RING_ROAD_COORD,
   ROAD_COORDS_X,
   ROAD_COORDS_Z,
   ROAD_WIDTH,
@@ -45,6 +50,7 @@ import {
   getMonorailLoopPoint,
   getTransitLoopLength,
   getTransitLoopPoint,
+  type PlazaTolDef,
   type TransitLineDef,
   type TransitStationDef,
   type UndergroundParkingRampDef,
@@ -88,6 +94,7 @@ import {
   type DestructibleBuildingRig,
   type InteriorRoomRig,
   type LionDanceRig,
+  type PlazaTolRig,
   type VehicleRig,
 } from './models';
 import {
@@ -110,6 +117,7 @@ import {
   buildRaceShowcaseStage,
   type RaceShowcaseStage,
 } from './raceModels';
+import { buildKuenChengHighSchool } from './kuenChengSchool';
 import {
   PROTOTYPE_CAR_MAP,
   PROTOTYPE_CARS,
@@ -121,6 +129,8 @@ import {
   isInsideRaceTrackComplex,
 } from './raceTrack';
 import { CNYFireworksShow } from './fireworks';
+import { buildKlRiverAndMasjidJamek, type KlLandmarksHandle } from './klLandmarks';
+import { NyeCountdownEvent } from './nyeEvent';
 import { SoundEngine } from './audio';
 import { createProceduralTextures, type ProceduralTexturePack } from './textures';
 import { getShopItemsForStore } from './shopCatalog';
@@ -153,6 +163,7 @@ import {
   type InteriorId,
   type LicensePlateStyle,
   type MissionStatus,
+  type NyeEventHudState,
   type PerfStats,
   type PropertyType,
   type PrototypeVehicleType,
@@ -231,6 +242,14 @@ interface VehicleEntity {
   isPropertyCar?: boolean;
   isRaceAi?: boolean;
   isSideParked?: boolean;
+  highwayId?: string;
+  hwMinLim?: number;
+  hwMaxLim?: number;
+  hwCoord?: number;
+  tollLane?: 0 | 1 | 2 | 3; // 0: T'nG (-5.4), 1: RFID (-1.9), 2: SmartTAG (+1.9), 3: T'nG (+5.4)
+  tollPhase?: 'cruise' | 'approaching' | 'paying' | 'stuck_no_money' | 'passed';
+  tollTimer?: number;
+  tollActiveId?: string | null;
 }
 
 interface CharacterEntity {
@@ -439,6 +458,7 @@ export class KLGameEngine {
 
   // World
   private buildings: DestructibleBuildingRig[] = [];
+  private collapsingBuildings: DestructibleBuildingRig[] = [];
   private vehicles: VehicleEntity[] = [];
   private npcs: CharacterEntity[] = [];
   private debris: DebrisParticle[] = [];
@@ -446,6 +466,8 @@ export class KLGameEngine {
   private tracers: TracerBeam[] = [];
   private fountains: FountainJet[] = [];
   private nextId = 1;
+  private tollRigs: Array<{ def: PlazaTolDef; rig: PlazaTolRig }> = [];
+  private playerTollChimeCooldown = 0;
 
   // Player state
   private phase: GamePhase = 'title';
@@ -464,6 +486,9 @@ export class KLGameEngine {
   private cash = 1250;
   private activeVehicle: VehicleEntity | null = null;
   private vehicleCamMode: 'chase' | 'far' | 'cockpit' = 'chase';
+  private cockpitYawOffset = 0;
+  private cockpitPitchOffset = -0.14;
+  private cockpitLight: THREE.PointLight | null = null;
 
   // Weapons (defaults to 'none' so players won't accidentally shoot civilians!)
   private currentWeapon: WeaponId = 'none';
@@ -549,8 +574,12 @@ export class KLGameEngine {
   private currentMallFloor = 0;
   private currentMallStoreName: string | null = null;
   private activeShop: ActiveShopState | null = null;
+  private activeOutdoorStallId: string | null = null;
   private shopMenuOpen = false;
   private ownedShopItems: Record<string, number> = {};
+  private klLandmarks: KlLandmarksHandle | null = null;
+  private nyeEvent: NyeCountdownEvent | null = null;
+  private nyeHudState: NyeEventHudState | null = null;
   private savedOutsidePos = { x: 0, y: 0, z: 18, yaw: Math.PI };
   private interiors: Partial<Record<InteriorId, InteriorRoomRig>> = {};
   private parkingCarsSpawned = false;
@@ -736,6 +765,10 @@ export class KLGameEngine {
     this.initRainSystem();
     this.fireworks = new CNYFireworksShow(this.isSoftwareGl);
     this.scene.add(this.fireworks.group);
+    this.klLandmarks = buildKlRiverAndMasjidJamek();
+    this.scene.add(this.klLandmarks.group);
+    this.nyeEvent = new NyeCountdownEvent(this.isSoftwareGl);
+    this.scene.add(this.nyeEvent.group);
     this.buildWorld();
     // Mount dedicated festive KL CNY Circuit north of the city skyline
     this.scene.add(buildKLCNYRaceTrack());
@@ -745,6 +778,8 @@ export class KLGameEngine {
     if (this.skyDome) skipStaticSet.add(this.skyDome);
     if (this.rainLines) skipStaticSet.add(this.rainLines);
     if (this.fireworks?.group) skipStaticSet.add(this.fireworks.group);
+    if (this.klLandmarks?.group) skipStaticSet.add(this.klLandmarks.group);
+    if (this.nyeEvent?.group) skipStaticSet.add(this.nyeEvent.group);
     if (this.missionBeaconGroup) skipStaticSet.add(this.missionBeaconGroup);
     if (this.propertyExteriorGroup) skipStaticSet.add(this.propertyExteriorGroup);
     if (this.propertyPlotBeacon) skipStaticSet.add(this.propertyPlotBeacon);
@@ -759,6 +794,7 @@ export class KLGameEngine {
     );
     this.parkingRampCars.forEach((pc) => skipStaticSet.add(pc.rig.group));
     this.buildings.forEach((b) => skipStaticSet.add(b.rubbleGroup));
+    this.tollRigs.forEach((t) => t.rig.dynamicObjects.forEach((o) => skipStaticSet.add(o)));
 
     const buildingOwnerMap = new Map<THREE.Object3D, object>();
     this.buildings.forEach((b) => {
@@ -990,6 +1026,48 @@ export class KLGameEngine {
     this.fireworks.triggerSalvo(this.camera.position, this.sound, !this.sound.isMuted());
     this.crimeBanner = 'CNY 2027 Midnight Fireworks over Petronas & Merdeka 118!';
     this.crimeBannerTimer = 4.0;
+    this.emitHud();
+  }
+
+  public jumpToNyeCountdown(): void {
+    this.sound.unlock();
+    if (this.insideInterior) this.exitInterior();
+    if (this.insideStation || this.ridingTrain) this.exitUndergroundOrTrain();
+    if (this.activeVehicle) {
+      this.activeVehicle.occupiedBy = 'none';
+      this.activeVehicle = null;
+      this.playerRig.group.visible = true;
+    }
+    this.weather = 'clear';
+    this.setTimeHour(23.85); // 11:51 PM live countdown!
+    this.playerX = KL_FOOTBALL_FIELD_POS.x;
+    this.playerZ = KL_FOOTBALL_FIELD_POS.z - 22; // north entrance facing stage & bazaar
+    this.playerY = 0;
+    this.playerYaw = 0;
+    this.camYaw = Math.PI;
+    this.camPitch = 0.16;
+    this.crimeBanner = 'KL Football Field · Live NYE 2027 Countdown till 2:00 AM!';
+    this.crimeBannerTimer = 4.5;
+    this.emitHud();
+  }
+
+  public triggerNyeMidnight(): void {
+    this.sound.unlock();
+    if (this.insideInterior) this.exitInterior();
+    if (this.insideStation || this.ridingTrain) this.exitUndergroundOrTrain();
+    this.weather = 'clear';
+    this.fireworksEnabled = true;
+    this.setTimeHour(0.0); // 12:00 AM!
+    this.playerX = KL_FOOTBALL_FIELD_POS.x;
+    this.playerZ = KL_FOOTBALL_FIELD_POS.z - 16;
+    this.playerY = 0;
+    this.playerYaw = 0;
+    this.camYaw = Math.PI;
+    this.camPitch = -0.14;
+    this.nyeEvent?.triggerMidnightShowcase(this.sound, !this.sound.isMuted(), this.camera.position);
+    this.fireworks.triggerSalvo(this.camera.position, this.sound, !this.sound.isMuted());
+    this.crimeBanner = 'WELCOME TO 2027! Happy New Year Kuala Lumpur!';
+    this.crimeBannerTimer = 6.0;
     this.emitHud();
   }
 
@@ -1257,8 +1335,8 @@ export class KLGameEngine {
     const hillMatNear = new THREE.MeshStandardMaterial({ color: 0x2e4533, roughness: 0.96, metalness: 0.0 });
     const hillMatFar = new THREE.MeshStandardMaterial({ color: 0x24382c, roughness: 0.98, metalness: 0.0 });
     const isClearOfStructures = (hx: number, hz: number, rx: number, rz: number): boolean => {
-      // Generous padded city square (buildings span -405..409, -405..405)
-      if (Math.abs(hx) < 465 + rx && Math.abs(hz) < 465 + rz) return false;
+      // Generous padded city square (expanded Greater KL outer buildings span -628..628)
+      if (Math.abs(hx) < 710 + rx && Math.abs(hz) < 710 + rz) return false;
       // Generous padded KL CNY Circuit complex (apron spans -270..270, -920..-520)
       if (Math.abs(hx) < 305 + rx && hz > -960 - rz && hz < -490 + rz) return false;
       return true;
@@ -1301,9 +1379,10 @@ export class KLGameEngine {
       }
     });
 
-    // Sidewalk terrazzo base pad across central Golden Triangle
+    // Sidewalk terrazzo base pad flush inside the outer Perimeter Ring Road (±600) — zero raw concrete stubs!
+    const cityPadSize = (RING_ROAD_COORD + ROAD_WIDTH * 0.5 + 3) * 2;
     const sidewalkMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(WORLD_HALF_SIZE * 2, WORLD_HALF_SIZE * 2),
+      new THREE.PlaneGeometry(cityPadSize, cityPadSize),
       new THREE.MeshStandardMaterial({
         map: this.textures.sidewalk,
         roughness: 0.84,
@@ -1341,7 +1420,7 @@ export class KLGameEngine {
     });
 
     this.roadMats = [interMat];
-    const roadLen = 760;
+    const roadLen = 1200;
     ROAD_COORDS_Z.forEach((rz) => {
       const m = roadMatH.clone();
       m.map = this.textures.roadStripeH.clone();
@@ -1420,6 +1499,125 @@ export class KLGameEngine {
         }
       });
     });
+
+    // Completed Outer Perimeter Ring Road (±600) seamlessly connecting EVERY dead-end arterial street!
+    const ringTotalLen = RING_ROAD_COORD * 2 + ROAD_WIDTH + 0.6;
+    [-RING_ROAD_COORD, RING_ROAD_COORD].forEach((rz) => {
+      const m = roadMatH.clone();
+      m.map = this.textures.roadStripeH.clone();
+      m.map.needsUpdate = true;
+      m.map.repeat.set(ringTotalLen / ROAD_WIDTH, 1);
+      this.roadMats.push(m);
+      const rMesh = new THREE.Mesh(new THREE.PlaneGeometry(ringTotalLen, ROAD_WIDTH + 0.6), m);
+      rMesh.rotation.x = -Math.PI / 2;
+      rMesh.position.set(0, 0.032, rz);
+      rMesh.receiveShadow = true;
+      this.scene.add(rMesh);
+
+      // Smooth intersection tie-in caps where every grid street meets the north/south Ring Road
+      ROAD_COORDS_X.forEach((rx) => {
+        const cap = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH + 0.8, ROAD_WIDTH + 0.8), interMat);
+        cap.rotation.x = -Math.PI / 2;
+        cap.position.set(rx, 0.046, rz);
+        this.scene.add(cap);
+      });
+    });
+    [-RING_ROAD_COORD, RING_ROAD_COORD].forEach((rx) => {
+      const m = roadMatV.clone();
+      m.map = this.textures.roadStripeV.clone();
+      m.map.needsUpdate = true;
+      m.map.repeat.set(1, ringTotalLen / ROAD_WIDTH);
+      this.roadMats.push(m);
+      const rMesh = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH + 0.6, ringTotalLen), m);
+      rMesh.rotation.x = -Math.PI / 2;
+      rMesh.position.set(rx, 0.036, 0);
+      rMesh.receiveShadow = true;
+      this.scene.add(rMesh);
+
+      // Smooth intersection tie-in caps where every grid street meets the east/west Ring Road
+      ROAD_COORDS_Z.forEach((rz) => {
+        const cap = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH + 0.8, ROAD_WIDTH + 0.8), interMat);
+        cap.rotation.x = -Math.PI / 2;
+        cap.position.set(rx, 0.046, rz);
+        this.scene.add(cap);
+      });
+    });
+    // Corner intersection squares at (±600, ±600)
+    [-RING_ROAD_COORD, RING_ROAD_COORD].forEach((rx) => {
+      [-RING_ROAD_COORD, RING_ROAD_COORD].forEach((rz) => {
+        const cornerCap = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH + 1.2, ROAD_WIDTH + 1.2), interMat);
+        cornerCap.rotation.x = -Math.PI / 2;
+        cornerCap.position.set(rx, 0.048, rz);
+        this.scene.add(cornerCap);
+      });
+    });
+
+    // Open-world Outbound Interstate Arterial Extensions leading past the Ring Road toward the distant mountains
+    const outLen = OUTBOUND_ROAD_END - RING_ROAD_COORD;
+    const outSegs: Array<{ axis: 'x' | 'z'; fixed: number; start: number; end: number }> = [
+      { axis: 'x', fixed: 0, start: RING_ROAD_COORD, end: OUTBOUND_ROAD_END },        // East -> Karak / Kuantan
+      { axis: 'x', fixed: 0, start: -OUTBOUND_ROAD_END, end: -RING_ROAD_COORD },      // West -> Klang / Shah Alam
+      { axis: 'z', fixed: 0, start: RING_ROAD_COORD, end: OUTBOUND_ROAD_END },        // South -> Seremban / KLIA
+      { axis: 'z', fixed: -300, start: -OUTBOUND_ROAD_END, end: -RING_ROAD_COORD },   // North -> Ipoh / Batu Caves (clear of Race Track!)
+    ];
+    const outerGuardMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.72, metalness: 0.25 });
+    outSegs.forEach((seg) => {
+      const m = (seg.axis === 'x' ? roadMatH : roadMatV).clone();
+      m.map = (seg.axis === 'x' ? this.textures.roadStripeH : this.textures.roadStripeV).clone();
+      m.map.needsUpdate = true;
+      if (seg.axis === 'x') m.map.repeat.set(outLen / ROAD_WIDTH, 1);
+      else m.map.repeat.set(1, outLen / ROAD_WIDTH);
+      this.roadMats.push(m);
+      const mesh = new THREE.Mesh(
+        seg.axis === 'x' ? new THREE.PlaneGeometry(outLen, ROAD_WIDTH) : new THREE.PlaneGeometry(ROAD_WIDTH, outLen),
+        m,
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      const mid = (seg.start + seg.end) * 0.5;
+      mesh.position.set(seg.axis === 'x' ? mid : seg.fixed, 0.032, seg.axis === 'x' ? seg.fixed : mid);
+      mesh.receiveShadow = true;
+      this.scene.add(mesh);
+
+      // Clean highway-edge steel guardrails framing outbound open-world roads
+      [-1, 1].forEach((side) => {
+        const gMesh = new THREE.Mesh(
+          seg.axis === 'x' ? new THREE.BoxGeometry(outLen, 0.6, 0.3) : new THREE.BoxGeometry(0.3, 0.6, outLen),
+          outerGuardMat,
+        );
+        gMesh.position.set(
+          seg.axis === 'x' ? mid : seg.fixed + side * (ROAD_WIDTH * 0.5 + 0.55),
+          0.32,
+          seg.axis === 'x' ? seg.fixed + side * (ROAD_WIDTH * 0.5 + 0.55) : mid,
+        );
+        this.scene.add(gMesh);
+      });
+    });
+
+    // Subtle concrete curb border edging the outer perimeter of the Ring Road (clean gaps at all 4 outbound openings)
+    const ringEdgeCoord = RING_ROAD_COORD + ROAD_WIDTH * 0.5 + 0.6;
+    const curbMin = -(RING_ROAD_COORD + ROAD_WIDTH * 0.5 + 1);
+    const curbMax = RING_ROAD_COORD + ROAD_WIDTH * 0.5 + 1;
+    const gapHalf = ROAD_WIDTH * 0.5 + 0.4;
+    const addCurbSpanX = (z: number, a: number, b: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(b - a, 0.36, 0.65), outerGuardMat);
+      m.position.set((a + b) * 0.5, 0.18, z);
+      this.scene.add(m);
+    };
+    const addCurbSpanZ = (x: number, a: number, b: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.36, b - a), outerGuardMat);
+      m.position.set(x, 0.18, (a + b) * 0.5);
+      this.scene.add(m);
+    };
+    // North (gap at x = -300) & South (gap at x = 0)
+    addCurbSpanX(-ringEdgeCoord, curbMin, -300 - gapHalf);
+    addCurbSpanX(-ringEdgeCoord, -300 + gapHalf, curbMax);
+    addCurbSpanX(ringEdgeCoord, curbMin, -gapHalf);
+    addCurbSpanX(ringEdgeCoord, gapHalf, curbMax);
+    // West & East (gap at z = 0)
+    addCurbSpanZ(-ringEdgeCoord, curbMin, -gapHalf);
+    addCurbSpanZ(-ringEdgeCoord, gapHalf, curbMax);
+    addCurbSpanZ(ringEdgeCoord, curbMin, -gapHalf);
+    addCurbSpanZ(ringEdgeCoord, gapHalf, curbMax);
 
     // Elevated KL Highways (AKLEH E12, MEX E20, Federal Highway F2) + Concrete Piers + Barriers + Green Gantries
     const hwConcrete = new THREE.MeshStandardMaterial({ map: this.textures.concrete, color: 0xbac0c7, roughness: 0.78 });
@@ -1630,16 +1828,18 @@ export class KLGameEngine {
       }
     });
 
-    // Malaysian Highway Plaza Tols (T'nG, RFID, SmartTAG booths + CNY lanterns)
+    // Interactive 4-lane Malaysian Highway Plaza Tols (T'nG stop-and-pay, RFID/SmartTAG auto-open, NO BALANCE jams!)
+    this.tollRigs = [];
     PLAZA_TOLS.forEach((tol) => {
-      const plaza = buildPlazaTol(tol.label, tol.width);
-      plaza.position.set(
+      const tolRig = buildPlazaTol(tol.label, tol.width);
+      tolRig.group.position.set(
         tol.axis === 'x' ? tol.pos : tol.coord,
         tol.height,
         tol.axis === 'x' ? tol.coord : tol.pos,
       );
-      if (tol.axis === 'x') plaza.rotation.y = Math.PI / 2;
-      this.scene.add(plaza);
+      if (tol.axis === 'x') tolRig.group.rotation.y = Math.PI / 2;
+      this.scene.add(tolRig.group);
+      this.tollRigs.push({ def: tol, rig: tolRig });
     });
 
     // Iconic Malaysian Highway Red "Duk Duk Duk" Transverse Rumble Strips approaching Plaza Tols
@@ -1908,7 +2108,7 @@ export class KLGameEngine {
       const color = CAR_COLORS[(rIdx * 3) % CAR_COLORS.length];
       const rig = buildVehicleModel(type, color);
       rig.group.scale.setScalar(0.92);
-      optimizeVehicleMeshCount(rig.group, undefined, true);
+      optimizeVehicleMeshCount(rig.group, undefined, true, rig.wheels);
       this.scene.add(rig.group);
       this.parkingRampCars.push({
         ramp,
@@ -1955,26 +2155,29 @@ export class KLGameEngine {
       this.scene.add(rig.root);
       this.buildings.push(rig);
 
-      // Hang festive red lanterns along EVERY SINGLE building's podium eaves & tall rooflines!
+      // Hang festive red lanterns along hero/central building podium eaves & tall rooflines (skip dense outer infill to protect FPS)
       const startIdx = bldgLanternList.length;
-      const podiumY = Math.min(4.8, def.h * 0.25) - 0.58;
-      const frontZ = def.z + def.d * 0.5 + 0.55;
-      const backZ = def.z - def.d * 0.5 - 0.55;
-      const stepX = Math.max(4.4, def.w / Math.max(2, Math.floor(def.w / 4.8)));
-      const sc = def.h > 22 ? 0.92 : 0.78;
-      for (let lx = def.x - def.w * 0.42; lx <= def.x + def.w * 0.42 + 0.1; lx += stepX) {
-        bldgLanternList.push([lx, podiumY, frontZ, sc]);
-        bldgLanternList.push([lx, podiumY, backZ, sc]);
-      }
-      // Tall office towers also get glowing rooftop parapet corner lanterns!
-      if (def.h >= 24) {
-        const roofY = def.h + 0.2;
-        const hw = def.w * 0.5 + 0.55;
-        const hd = def.d * 0.5 + 0.55;
-        bldgLanternList.push([def.x - hw, roofY, def.z + hd, 1.25]);
-        bldgLanternList.push([def.x + hw, roofY, def.z + hd, 1.25]);
-        bldgLanternList.push([def.x - hw, roofY, def.z - hd, 1.25]);
-        bldgLanternList.push([def.x + hw, roofY, def.z - hd, 1.25]);
+      const isOuterInfill = def.id.startsWith('inf_') && Math.hypot(def.x, def.z) > 260;
+      if (!isOuterInfill) {
+        const podiumY = Math.min(4.8, def.h * 0.25) - 0.58;
+        const frontZ = def.z + def.d * 0.5 + 0.55;
+        const backZ = def.z - def.d * 0.5 - 0.55;
+        const stepX = Math.max(4.4, def.w / Math.max(2, Math.floor(def.w / 4.8)));
+        const sc = def.h > 22 ? 0.92 : 0.78;
+        for (let lx = def.x - def.w * 0.42; lx <= def.x + def.w * 0.42 + 0.1; lx += stepX) {
+          bldgLanternList.push([lx, podiumY, frontZ, sc]);
+          bldgLanternList.push([lx, podiumY, backZ, sc]);
+        }
+        // Tall office towers also get glowing rooftop parapet corner lanterns!
+        if (def.h >= 24) {
+          const roofY = def.h + 0.2;
+          const hw = def.w * 0.5 + 0.55;
+          const hd = def.d * 0.5 + 0.55;
+          bldgLanternList.push([def.x - hw, roofY, def.z + hd, 1.25]);
+          bldgLanternList.push([def.x + hw, roofY, def.z + hd, 1.25]);
+          bldgLanternList.push([def.x - hw, roofY, def.z - hd, 1.25]);
+          bldgLanternList.push([def.x + hw, roofY, def.z - hd, 1.25]);
+        }
       }
       this.buildingLanternRanges.set(rig, [startIdx, bldgLanternList.length]);
 
@@ -2170,6 +2373,11 @@ export class KLGameEngine {
     school.rotation.y = -Math.PI / 2;
     this.scene.add(school);
 
+    // SMK Kuen Cheng (吉隆坡坤成中学 / Kuen Cheng High School) — Jalan Syed Putra, front gate facing +X east road x = -420
+    const kuenCheng = buildKuenChengHighSchool(this.textures);
+    kuenCheng.position.set(KUEN_CHENG_POS.x, 0, KUEN_CHENG_POS.z);
+    this.scene.add(kuenCheng);
+
     // Oprus Showroom (Exotics, Luxury SUVs, Off-Road Icons)
     const oprusExt = buildDealershipExterior('oprus');
     oprusExt.position.set(OPRUS_SHOWROOM_POS.x, 0, OPRUS_SHOWROOM_POS.z);
@@ -2329,6 +2537,66 @@ export class KLGameEngine {
       for (let lz = -5; lz <= 5; lz += 2.5) {
         lanternPositions.push([x, 6.4, 120 + lz, 0.95]);
       }
+    }
+    // Exterior Jalan Petaling entrance strip (z=183..189, x=-102..-66): bustling roadside stalls, dining tables & crowd!
+    {
+      const extPetGroup = new THREE.Group();
+      extPetGroup.name = 'petaling_exterior_bazaar';
+      const awningMatRed = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.6 });
+      const awningMatGold = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.55 });
+      const tableMatW = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35 });
+      const woodM = new THREE.MeshStandardMaterial({ color: 0x5c341f, roughness: 0.78 });
+      const crowdMatB = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const crowdMatH = new THREE.MeshBasicMaterial({ color: 0xe0ae86 });
+      const palette = [0xdc2626, 0x2563eb, 0x0f766e, 0xf59e0b, 0x7c3aed, 0xec4899, 0x16a34a, 0xe2e8f0];
+      const extCoords: Array<[number, number]> = [];
+
+      [-100, -93, -86, -70, -64].forEach((sx, si) => {
+        const stallBase = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.0, 2.2), woodM);
+        stallBase.position.set(sx, 0.5, 187.4);
+        extPetGroup.add(stallBase);
+        const awn = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.25, 3.0), si % 2 === 0 ? awningMatRed : awningMatGold);
+        awn.position.set(sx, 3.2, 187.1);
+        awn.rotation.x = 0.16;
+        extPetGroup.add(awn);
+        lanternPositions.push([sx - 2, 3.1, 185.6, 0.85], [sx + 2, 3.1, 185.6, 0.85]);
+        for (let bi = -1; bi <= 1; bi++) {
+          extCoords.push([sx + bi * 1.4, 185.4 + (bi % 2) * 0.45]);
+        }
+        extCoords.push([sx, 188.2]); // vendor
+      });
+      // Exterior kopitiam dining tables packed with diners right outside Chinatown gateway
+      [-96.5, -89.5, -67].forEach((tx) => {
+        const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.1, 10), tableMatW);
+        tbl.position.set(tx, 0.78, 183.6);
+        extPetGroup.add(tbl);
+        for (let di = 0; di < 4; di++) {
+          const ang = (di * Math.PI) / 2 + 0.4;
+          extCoords.push([tx + Math.cos(ang) * 1.1, 183.6 + Math.sin(ang) * 1.1]);
+        }
+      });
+      const bGeo = new THREE.CylinderGeometry(0.22, 0.26, 1.15, 6);
+      const hGeo = new THREE.SphereGeometry(0.17, 6, 5);
+      const bInst = new THREE.InstancedMesh(bGeo, crowdMatB, extCoords.length);
+      const hInst = new THREE.InstancedMesh(hGeo, crowdMatH, extCoords.length);
+      const cd = new THREE.Object3D();
+      const cc = new THREE.Color();
+      extCoords.forEach(([px, pz], idx) => {
+        cd.position.set(px, 0.58, pz);
+        cd.scale.setScalar(1);
+        cd.updateMatrix();
+        bInst.setMatrixAt(idx, cd.matrix);
+        cc.setHex(palette[idx % palette.length]);
+        bInst.setColorAt(idx, cc);
+        cd.position.set(px, 1.32, pz);
+        cd.updateMatrix();
+        hInst.setMatrixAt(idx, cd.matrix);
+      });
+      bInst.instanceMatrix.needsUpdate = true;
+      if (bInst.instanceColor) bInst.instanceColor.needsUpdate = true;
+      hInst.instanceMatrix.needsUpdate = true;
+      extPetGroup.add(bInst, hInst);
+      this.scene.add(extPetGroup);
     }
     // Jalan Tun Razak / TRX corridor lanterns
     for (let x = 80; x <= 170; x += 15) {
@@ -2625,14 +2893,19 @@ export class KLGameEngine {
     const rig = buildVehicleModel(type, color);
     rig.group.position.set(x, y, z);
     rig.group.rotation.y = yaw;
-    // Compress AI traffic / parked vehicles into 1 draw call (keep police lightbars unmerged for flashing!)
+    // Ensure YXZ rotation order on every wheel so steering yaw never twists into camber tilt when rolling
+    for (let wi = 0; wi < rig.wheels.length; wi++) {
+      rig.wheels[wi].rotation.order = 'YXZ';
+    }
+    // Compress AI traffic / parked vehicles into 1 chassis draw call + 4 separate spinning/steering wheels
     if (occupiedBy === 'civilian' || occupiedBy === 'police' || occupiedBy === 'none') {
       const keep = new Set<THREE.Object3D>();
+      if (rig.steeringWheel) keep.add(rig.steeringWheel);
       if (type === 'police') {
         if (rig.lightbarRed) keep.add(rig.lightbarRed);
         if (rig.lightbarBlue) keep.add(rig.lightbarBlue);
       }
-      optimizeVehicleMeshCount(rig.group, keep.size > 0 ? keep : undefined, true);
+      optimizeVehicleMeshCount(rig.group, keep.size > 0 ? keep : undefined, true, rig.wheels);
     } else {
       disableShadowsRecursively(rig.group);
     }
@@ -2703,8 +2976,64 @@ export class KLGameEngine {
     this.spawnVehicle('grab', -L, -26, Math.PI, 'civilian', 'z', -1, L);
     this.spawnVehicle('bus', -34, -L, Math.PI / 2, 'civilian', 'x', 1, L);
 
+    // Dedicated elevated Highway Commuters cruising AKLEH/MEX/Federal/SPRINT & using T'nG / RFID / SmartTAG toll booths!
+    this.spawnHighwayTraffic();
+
     // Side-parked cars hugging KL street curbs for realistic weaving challenge (1 draw call each, culled by distance!)
     this.spawnSideParkedCars();
+  }
+
+  private spawnHighwayTraffic(): void {
+    const hwTypes: VehicleType[] = ['sedan', 'myvi', 'coupe', 'grab', 'taxi', 'sedan', 'myvi', 'coupe'];
+    const laneLocalXs: Record<0 | 1 | 2 | 3, number> = { 0: -5.4, 1: -1.9, 2: 1.9, 3: 5.4 };
+    let idx = 0;
+
+    for (const tol of PLAZA_TOLS) {
+      const hw = HIGHWAY_SEGMENTS.find((h) => h.id === tol.highwayId);
+      if (!hw) continue;
+      // Spawn 6 cars per expressway (3 per direction, mix of T'nG stop-and-pay & RFID/SmartTAG nonstop lanes!)
+      const lanes: Array<0 | 1 | 2 | 3> = [0, 0, 1, 2, 3, 3];
+      const offsetsFromTol = [-68, -28, -42, -38, -22, -62];
+      lanes.forEach((laneIdx, li) => {
+        const dirSign: 1 | -1 = laneIdx <= 1 ? -1 : 1;
+        const localX = laneLocalXs[laneIdx];
+        const along = tol.pos - dirSign * Math.abs(offsetsFromTol[li]);
+        let vx = 0;
+        let vz = 0;
+        let yaw = 0;
+        if (tol.axis === 'z') {
+          vx = tol.coord + localX;
+          vz = THREE.MathUtils.clamp(along, hw.min + 30, hw.max - 30);
+          yaw = dirSign === 1 ? 0 : Math.PI;
+        } else {
+          // Plaza Tol rotated +90° around Y: local (lx, 0, lz) => world (lz, 0, -lx)
+          vx = THREE.MathUtils.clamp(along, hw.min + 30, hw.max - 30);
+          vz = tol.coord - localX;
+          yaw = dirSign === 1 ? Math.PI / 2 : -Math.PI / 2;
+        }
+        const v = this.spawnVehicle(
+          hwTypes[idx % hwTypes.length],
+          vx,
+          vz,
+          yaw,
+          'civilian',
+          tol.axis,
+          dirSign,
+          Math.abs(localX),
+          tol.height,
+          true,
+        );
+        v.highwayId = hw.id;
+        v.hwMinLim = hw.min + 18;
+        v.hwMaxLim = hw.max - 18;
+        v.hwCoord = hw.coord;
+        v.tollLane = laneIdx;
+        v.tollPhase = 'cruise';
+        v.tollTimer = 0;
+        v.tollActiveId = null;
+        idx++;
+      });
+    }
   }
 
   private spawnSideParkedCars(): void {
@@ -3062,17 +3391,21 @@ export class KLGameEngine {
     const order: Array<'chase' | 'far' | 'cockpit'> = ['chase', 'cockpit', 'far'];
     const idx = order.indexOf(this.vehicleCamMode);
     this.vehicleCamMode = order[(idx + 1) % order.length];
+    if (this.vehicleCamMode === 'cockpit') {
+      this.cockpitYawOffset = 0;
+      this.cockpitPitchOffset = -0.14;
+    }
     if (this.activeVehicle) {
       this.activeVehicle.rig.glassMat.opacity =
         this.vehicleCamMode === 'cockpit' ? 0.14 : this.getTintOpacity(this.activeVehicle.tuning.tint);
       const label =
         this.vehicleCamMode === 'cockpit'
-          ? 'Interior Cockpit View'
+          ? 'Interior Cockpit · Drag to Look Around'
           : this.vehicleCamMode === 'far'
             ? 'Wide Chase View'
             : 'Chase View';
       this.crimeBanner = label;
-      this.crimeBannerTimer = 1.3;
+      this.crimeBannerTimer = 1.6;
     }
     this.emitHud();
   }
@@ -4563,6 +4896,7 @@ export class KLGameEngine {
       b.hp = b.def.maxHp;
       b.state = 'intact';
       b.collapseProgress = 0;
+      this.collapsingBuildings.length = 0;
       b.intactGroup.visible = true;
       b.intactGroup.position.y = 0;
       b.intactGroup.rotation.set(0, 0, 0);
@@ -4730,6 +5064,9 @@ export class KLGameEngine {
       b.state = 'destroyed';
       this.radarBuildingsDirty = true;
       b.collapseProgress = 0;
+      if (!this.collapsingBuildings.includes(b)) {
+        this.collapsingBuildings.push(b);
+      }
       b.rubbleGroup.visible = true;
       collapseBuildingSlices(this.buildingMergedSlices.get(b));
       // Remove building's hanging CNY lanterns cleanly when it collapses
@@ -6067,12 +6404,15 @@ export class KLGameEngine {
   }
 
   private insideLake(x: number, z: number): boolean {
-    return (
+    if (
       x > KLCC_LAKE_BOUNDS.minX &&
       x < KLCC_LAKE_BOUNDS.maxX &&
       z > KLCC_LAKE_BOUNDS.minZ &&
       z < KLCC_LAKE_BOUNDS.maxZ
-    );
+    ) {
+      return true;
+    }
+    return isInsideRiverWater(x, z);
   }
 
   private updateTrafficAndPolice(dt: number): void {
@@ -6127,6 +6467,8 @@ export class KLGameEngine {
       }
 
       if (v.destroyed || !v.rig.group.visible) continue;
+      const prevYaw = v.yaw;
+      const dPlayerPre = Math.abs(v.x - this.playerX) + Math.abs(v.z - this.playerZ);
 
       if (v.occupiedBy === 'police' || (v.type === 'police' && this.wantedStars > 0 && v.occupiedBy === 'civilian')) {
         v.occupiedBy = 'police';
@@ -6186,13 +6528,23 @@ export class KLGameEngine {
             if (v.x < tb.minX) v.aiDir = 1;
           }
         } else {
-          const isJamMode = this.trafficMode === 'jam';
-          const isLightMode = this.trafficMode === 'light';
-          const isJamZone = !v.isHighway && Math.abs(v.z - 60) < 42 && Math.abs(v.x) < 110;
+          const isNyeActive = NyeCountdownEvent.isEventActiveHour(this.timeHour);
+          const isJamMode = this.trafficMode === 'jam' || isNyeActive;
+          const isLightMode = this.trafficMode === 'light' && !isNyeActive;
+          const isNyeJamZone =
+            isNyeActive &&
+            !v.isHighway &&
+            Math.hypot(v.x - KL_FOOTBALL_FIELD_POS.x, v.z - 0) < 110;
+          const isJamZone =
+            (!v.isHighway && Math.abs(v.z - 60) < 42 && Math.abs(v.x) < 110) || isNyeJamZone;
           const baseCruise = v.isHighway
-            ? 22
+            ? isNyeActive
+              ? 12.5
+              : 22
             : isJamMode && isJamZone
-              ? 2.4
+              ? isNyeJamZone
+                ? 1.5
+                : 2.2
               : isLightMode
                 ? 13.5
                 : v.type === 'coupe'
@@ -6202,78 +6554,155 @@ export class KLGameEngine {
                     : 9.6;
           const maxCruise = baseCruise * this.trafficSettings.speedMultiplier;
 
-          // Bumper-to-bumper traffic jam detection (looks directly ahead in lane)
+          // Bumper-to-bumper traffic jam detection (looks directly ahead in lane; skip far non-highway cars)
           let blockedAhead = false;
-          const safeGap = v.type === 'bus' ? 10.5 : 7.8;
-          const fx = Math.sin(v.yaw);
-          const fz = Math.cos(v.yaw);
+          if (dPlayerPre < 145 || v.isHighway) {
+            const safeGap = v.type === 'bus' ? 10.5 : 7.8;
+            const fx = Math.sin(v.yaw);
+            const fz = Math.cos(v.yaw);
 
-          for (let j = 0; j < this.vehicles.length; j++) {
-            const other = this.vehicles[j];
-            if (other === v || !other.rig.group.visible) continue;
-            const dx = other.x - v.x;
-            if (dx > 16 || dx < -16) continue;
-            const dz = other.z - v.z;
-            if (dz > 16 || dz < -16) continue;
-            if (Math.abs(other.y - v.y) > 3.2) continue;
-            // Ignore opposite-direction moving traffic so oncoming lanes never jam or collide
-            if (!other.isSideParked) {
-              const dirDot = fx * Math.sin(other.yaw) + fz * Math.cos(other.yaw);
-              if (dirDot < -0.35) continue;
-            }
-            const ahead = dx * fx + dz * fz;
-            const lateral = Math.abs(-dx * fz + dz * fx);
-            const minLat = other.isSideParked ? 1.35 : 2.5;
-            if (ahead > 0.5 && ahead < safeGap + (other.type === 'bus' ? 3.5 : 0) && lateral < minLat) {
-              blockedAhead = true;
-              break;
+            for (let j = 0; j < this.vehicles.length; j++) {
+              const other = this.vehicles[j];
+              if (other === v || !other.rig.group.visible) continue;
+              const dx = other.x - v.x;
+              if (dx > 16 || dx < -16) continue;
+              const dz = other.z - v.z;
+              if (dz > 16 || dz < -16) continue;
+              if (Math.abs(other.y - v.y) > 3.2) continue;
+              // Ignore opposite-direction moving traffic so oncoming lanes never jam or collide
+              if (!other.isSideParked) {
+                const dirDot = fx * Math.sin(other.yaw) + fz * Math.cos(other.yaw);
+                if (dirDot < -0.35) continue;
+              }
+              const ahead = dx * fx + dz * fz;
+              const lateral = Math.abs(-dx * fz + dz * fx);
+              const minLat = other.isSideParked ? 1.35 : 2.5;
+              if (ahead > 0.5 && ahead < safeGap + (other.type === 'bus' ? 3.5 : 0) && lateral < minLat) {
+                blockedAhead = true;
+                break;
+              }
             }
           }
 
           // Occasional impatient KL traffic jam honking when near player
-          if (blockedAhead && isJamMode && this.hornCooldown <= 0 && !this.insideInterior && !this.insideStation && Math.hypot(v.x - this.playerX, v.z - this.playerZ) < 28) {
+          if (blockedAhead && isJamMode && this.hornCooldown <= 0 && !this.insideInterior && !this.insideStation && dPlayerPre < 34) {
             if (Math.random() < 0.008) {
               this.hornCooldown = 5.5;
               this.sound.playHorn();
             }
           }
 
-          // Check if approaching a highway Plaza Tol booth (slow down + queue up!)
+          // Check if approaching a highway Plaza Tol booth (real T'nG card stop, RFID/SmartTAG auto-open, NO BALANCE jam!)
           let tollStop = false;
           let tollSlow = false;
-          if (v.isHighway) {
+          if (v.isHighway && v.highwayId) {
+            const laneIdx: 0 | 1 | 2 | 3 =
+              v.tollLane ?? (v.aiDir === -1 ? 0 : 3);
+            const laneMode: 'tng' | 'rfid' | 'smarttag' =
+              laneIdx === 1 ? 'rfid' : laneIdx === 2 ? 'smarttag' : 'tng';
+            let matchedTol: PlazaTolDef | null = null;
             for (let tIdx = 0; tIdx < PLAZA_TOLS.length; tIdx++) {
               const tol = PLAZA_TOLS[tIdx];
-              if (tol.axis !== v.aiAxis) continue;
-              const coordDist = v.aiAxis === 'x' ? Math.abs(v.z - tol.coord) : Math.abs(v.x - tol.coord);
-              if (coordDist > 12) continue;
+              if (tol.highwayId !== v.highwayId || tol.axis !== v.aiAxis) continue;
               const along = v.aiAxis === 'x' ? v.x : v.z;
               const approachDist = (tol.pos - along) * v.aiDir;
-              if (approachDist > 2 && approachDist < 58) {
-                tollSlow = true;
-                // Cyclic gate release so queues visibly creep through T'nG/RFID/SmartTAG booths
-                const gateClosed = Math.sin(time * 0.55 + tIdx * 1.3 + (v.aiDir === 1 ? 0 : 1.8)) < -0.05;
-                if (approachDist < 12 && gateClosed) {
-                  tollStop = true;
+              if (approachDist > -16 && approachDist < 76) {
+                matchedTol = tol;
+                if (v.tollActiveId !== tol.id) {
+                  v.tollActiveId = tol.id;
+                  v.tollPhase = 'approaching';
+                  v.tollTimer = 0;
+                  v.indicator = 'off';
+                }
+
+                // Trigger payment state right at the toll booth!
+                if (approachDist > 1.5 && approachDist < 58) {
+                  if (laneMode === 'tng') {
+                    tollSlow = true;
+                    if (v.tollPhase === 'approaching' && approachDist <= 8.2) {
+                      // Random ~24% insufficient balance causes a genuine Malaysian toll jam!
+                      const noMoney = Math.random() < 0.24;
+                      if (noMoney) {
+                        v.tollPhase = 'stuck_no_money';
+                        v.tollTimer = 8.5 + Math.random() * 4.0;
+                        v.indicator = 'hazard';
+                      } else {
+                        v.tollPhase = 'paying';
+                        v.tollTimer = 2.4 + Math.random() * 1.4;
+                      }
+                    }
+                    if (v.tollPhase === 'paying') {
+                      v.tollTimer = (v.tollTimer ?? 0) - dt;
+                      tollStop = true;
+                      if ((v.tollTimer ?? 0) <= 0) {
+                        v.tollPhase = 'passed';
+                      }
+                    } else if (v.tollPhase === 'stuck_no_money') {
+                      v.tollTimer = (v.tollTimer ?? 0) - dt;
+                      tollStop = true;
+                      if ((v.tollTimer ?? 0) <= 0) {
+                        v.tollPhase = 'passed';
+                        v.indicator = 'off';
+                      } else if (this.hornCooldown <= 0 && !this.insideInterior && !this.insideStation && Math.hypot(v.x - this.playerX, v.z - this.playerZ) < 60) {
+                        if (Math.random() < 0.012) {
+                          this.hornCooldown = 4.2;
+                          this.sound.playHorn();
+                        }
+                      }
+                    } else if (v.tollPhase === 'approaching' && approachDist < 8.5) {
+                      tollStop = true;
+                    }
+                  } else {
+                    // RFID / SmartTAG fast lanes: auto-open on approach! Rare ~8% tag read error jam!
+                    if (v.tollPhase === 'approaching' && approachDist <= 14.0) {
+                      if (Math.random() < 0.08) {
+                        v.tollPhase = 'stuck_no_money';
+                        v.tollTimer = 7.5 + Math.random() * 3.5;
+                        v.indicator = 'hazard';
+                      } else {
+                        v.tollPhase = 'passed';
+                      }
+                    }
+                    if (v.tollPhase === 'stuck_no_money') {
+                      v.tollTimer = (v.tollTimer ?? 0) - dt;
+                      tollStop = true;
+                      if ((v.tollTimer ?? 0) <= 0) {
+                        v.tollPhase = 'passed';
+                        v.indicator = 'off';
+                      }
+                    } else {
+                      // Slow slightly for SmartTAG / RFID sensor sweep while gliding straight through!
+                      tollSlow = approachDist < 28 && approachDist > 0;
+                    }
+                  }
+                } else if (approachDist <= -6 && v.tollPhase === 'passed') {
+                  v.indicator = 'off';
                 }
                 break;
               }
+            }
+            if (!matchedTol && v.tollActiveId) {
+              v.tollActiveId = null;
+              v.tollPhase = 'cruise';
+              v.indicator = 'off';
             }
           }
 
           // Brief intersection wave stop in jam mode near Bukit Bintang
           const cycleStop = isJamMode && isJamZone && Math.sin(time * 0.4 + (v.x > 0 ? 0 : 1.5)) < -0.25;
           v.braking = blockedAhead || cycleStop || tollStop;
-          const targetSpd = v.braking ? 0 : tollSlow ? Math.min(maxCruise, 5.2) : maxCruise;
+          const fastTollSpd = v.tollLane === 1 ? 12.5 : v.tollLane === 2 ? 10.5 : 5.2;
+          const targetSpd = v.braking ? 0 : tollSlow ? Math.min(maxCruise, fastTollSpd) : maxCruise;
           v.speed = THREE.MathUtils.damp(v.speed, targetSpd, v.braking ? 5.5 : 2.1, dt);
 
-          const laneL = 2.6;
+          const laneL = v.isHighway ? (v.aiLaneOffset || 5.4) : 2.6;
           if (v.aiAxis === 'z') {
             v.z += v.aiDir * v.speed * dt;
-            const maxLim = v.isHighway ? 320 : 285;
+            const minLim = v.hwMinLim ?? -594;
+            const maxLim = v.hwMaxLim ?? 594;
             let flipped = false;
             if (v.z > maxLim) { v.aiDir = -1; flipped = true; }
-            if (v.z < -maxLim) { v.aiDir = 1; flipped = true; }
+            if (v.z < minLim) { v.aiDir = 1; flipped = true; }
             // Keep ground traffic on X = 0 out of KLCC Park & Lake Symphony Fountain
             if (!v.isHighway && Math.abs(v.x) < 9) {
               if (v.z > -60 && v.z < -50 && v.aiDir === -1) { v.aiDir = 1; flipped = true; }
@@ -6292,14 +6721,18 @@ export class KLGameEngine {
               if (flipped) v.x = targetX;
               else if (Math.abs(v.x - targetX) < 6.5) v.x = THREE.MathUtils.damp(v.x, targetX, 3.2, dt);
             } else if (flipped) {
-              v.x += v.aiDir * laneL * 2;
+              if (v.tollLane !== undefined) v.tollLane = (v.tollLane === 0 ? 3 : v.tollLane === 3 ? 0 : v.tollLane === 1 ? 2 : 1) as 0 | 1 | 2 | 3;
+              v.x = v.hwCoord !== undefined ? v.hwCoord + (v.tollLane !== undefined ? ({ 0: -5.4, 1: -1.9, 2: 1.9, 3: 5.4 }[v.tollLane]) : v.aiDir * laneL) : v.x + v.aiDir * laneL * 2;
+              v.tollActiveId = null;
+              v.tollPhase = 'cruise';
             }
           } else {
             v.x += v.aiDir * v.speed * dt;
-            const maxLim = v.isHighway ? 320 : 285;
+            const minLim = v.hwMinLim ?? -594;
+            const maxLim = v.hwMaxLim ?? 594;
             let flipped = false;
             if (v.x > maxLim) { v.aiDir = -1; flipped = true; }
-            if (v.x < -maxLim) { v.aiDir = 1; flipped = true; }
+            if (v.x < minLim) { v.aiDir = 1; flipped = true; }
             v.yaw = v.aiDir === 1 ? Math.PI / 2 : -Math.PI / 2;
             // Strict Malaysia LHT lane keeping & opposite-lane U-turn snapping (prevents head-on accidents!)
             if (!v.isHighway) {
@@ -6313,14 +6746,17 @@ export class KLGameEngine {
               if (flipped) v.z = targetZ;
               else if (Math.abs(v.z - targetZ) < 6.5) v.z = THREE.MathUtils.damp(v.z, targetZ, 3.2, dt);
             } else if (flipped) {
-              v.z -= v.aiDir * laneL * 2;
+              if (v.tollLane !== undefined) v.tollLane = (v.tollLane === 0 ? 3 : v.tollLane === 3 ? 0 : v.tollLane === 1 ? 2 : 1) as 0 | 1 | 2 | 3;
+              v.z = v.hwCoord !== undefined ? v.hwCoord - (v.tollLane !== undefined ? ({ 0: -5.4, 1: -1.9, 2: 1.9, 3: 5.4 }[v.tollLane]) : v.aiDir * laneL) : v.z - v.aiDir * laneL * 2;
+              v.tollActiveId = null;
+              v.tollPhase = 'cruise';
             }
           }
 
-          // Pool recycling: reposition far civilian cars onto nearby arterial road lanes (strict LHT, zero mesh alloc/free!)
-          if (!v.isPropertyCar && !v.isRaceAi && !v.isSideParked && !this.birdsEye && !this.insideInterior && !this.insideStation) {
+          // Pool recycling: reposition far ground civilian cars onto nearby arterial road lanes (keep highway toll commuters on highways!)
+          if (!v.isHighway && !v.isPropertyCar && !v.isRaceAi && !v.isSideParked && !this.birdsEye && !this.insideInterior && !this.insideStation) {
             const distSqP = (v.x - this.playerX) * (v.x - this.playerX) + (v.z - this.playerZ) * (v.z - this.playerZ);
-            if (distSqP > 118 * 118) {
+            if (distSqP > 135 * 135) {
               const useZ = Math.random() > 0.5;
               const nextDir: 1 | -1 = Math.random() > 0.5 ? 1 : -1;
               if (useZ) {
@@ -6333,7 +6769,7 @@ export class KLGameEngine {
                 v.aiAxis = 'z';
                 v.aiDir = nextDir;
                 v.x = bestX + nextDir * laneL;
-                v.z = THREE.MathUtils.clamp(this.playerZ + (Math.random() > 0.5 ? 1 : -1) * (58 + Math.random() * 40), -250, 250);
+                v.z = THREE.MathUtils.clamp(this.playerZ + (Math.random() > 0.5 ? 1 : -1) * (58 + Math.random() * 48), -560, 560);
                 v.yaw = v.aiDir === 1 ? 0 : Math.PI;
               } else {
                 let bestZ = ROAD_COORDS_Z[0];
@@ -6345,7 +6781,7 @@ export class KLGameEngine {
                 v.aiAxis = 'x';
                 v.aiDir = nextDir;
                 v.z = bestZ - nextDir * laneL;
-                v.x = THREE.MathUtils.clamp(this.playerX + (Math.random() > 0.5 ? 1 : -1) * (58 + Math.random() * 40), -250, 250);
+                v.x = THREE.MathUtils.clamp(this.playerX + (Math.random() > 0.5 ? 1 : -1) * (58 + Math.random() * 48), -560, 560);
                 v.yaw = v.aiDir === 1 ? Math.PI / 2 : -Math.PI / 2;
               }
             }
@@ -6374,7 +6810,7 @@ export class KLGameEngine {
       //  8–9: bright orange fire + thick black smoke plume
       if (v.crashCount >= 5) {
         v.smokeTimer -= dt;
-        if (v.smokeTimer <= 0 && Math.hypot(v.x - this.playerX, v.z - this.playerZ) < 115) {
+        if (v.smokeTimer <= 0 && dPlayerPre < 135) {
           const isFireStage = v.crashCount >= 8;
           v.smokeTimer = isFireStage ? 0.09 : 0.16;
           const hoodX = v.x + Math.sin(v.yaw) * (v.rig.length * 0.36);
@@ -6413,9 +6849,15 @@ export class KLGameEngine {
       v.rig.group.position.set(v.x, v.y + bumpY, v.z);
       v.rig.group.rotation.set(bumpPitch, v.yaw, 0, 'YXZ');
 
+      // Derive visible front-wheel steering angle for turning AI & police cars
+      if (v !== this.activeVehicle && v.occupiedBy !== 'none' && dt > 0.0001) {
+        const yawDelta = Math.atan2(Math.sin(v.yaw - prevYaw), Math.cos(v.yaw - prevYaw));
+        const targetAiSteer = Math.abs(yawDelta) < 0.8 ? THREE.MathUtils.clamp((yawDelta / dt) * 0.28, -0.4, 0.4) : 0;
+        v.steerAngle = THREE.MathUtils.damp(v.steerAngle, targetAiSteer, 10, dt);
+      }
+
       // Fast distance cull for detailed per-vehicle lights, steering & wheel spin (major FPS boost!)
-      const dPlayer = Math.abs(v.x - this.playerX) + Math.abs(v.z - this.playerZ);
-      if (dPlayer < 175 || v === this.activeVehicle || v.occupiedBy === 'police') {
+      if (dPlayerPre < 130 || v === this.activeVehicle || v.occupiedBy === 'police') {
         const tlEm = v.braking ? 2.6 : 0.55;
         for (let k = 0; k < v.rig.taillights.length; k++) {
           (v.rig.taillights[k].material as THREE.MeshStandardMaterial).emissiveIntensity = tlEm;
@@ -6426,10 +6868,12 @@ export class KLGameEngine {
         v.rig.rightSigMat.emissiveIntensity = rightOn ? 3.2 : 0.04;
         v.rig.steeringWheel.rotation.z = -v.steerAngle * 2.6;
 
-        const wheelSpin = v.speed * dt * 2.6;
+        const wheelSpin = (v.speed * dt) / 0.36;
         for (let k = 0; k < v.rig.wheels.length; k++) {
-          v.rig.wheels[k].rotation.x += wheelSpin;
-          if (k < 2) v.rig.wheels[k].rotation.y = v.steerAngle;
+          const w = v.rig.wheels[k];
+          w.rotation.order = 'YXZ';
+          w.rotation.x += wheelSpin;
+          if (k < 2) w.rotation.y = v.steerAngle;
         }
       }
     }
@@ -6470,10 +6914,86 @@ export class KLGameEngine {
       }
     }
 
+    // Animate all 4-lane Plaza Tol boom gates, reader lights, and flashing NO BALANCE banners
+    this.updatePlazaTols(dt, time);
+
+    this.playerTollChimeCooldown = Math.max(0, this.playerTollChimeCooldown - dt);
     this.hornCooldown = Math.max(0, this.hornCooldown - dt);
     const sirenInt = this.wantedStars > 0 && nearestSirenDist < 95 ? Math.max(0.12, 1 - nearestSirenDist / 95) : 0;
     const speedRatio = this.activeVehicle ? Math.abs(this.activeVehicle.speed) / 34 : 0;
     this.sound.updateContinuous(dt, !!this.activeVehicle && this.phase === 'playing' && !this.paused, speedRatio, this.phase === 'playing' && !this.paused ? sirenInt : 0);
+  }
+
+  private updatePlazaTols(dt: number, time: number): void {
+    for (let i = 0; i < this.tollRigs.length; i++) {
+      const { def, rig } = this.tollRigs[i];
+      for (let l = 0; l < rig.lanes.length; l++) {
+        const lane = rig.lanes[l];
+        let state: 'closed' | 'open' | 'paying' | 'error' = lane.mode === 'tng' ? 'closed' : 'open';
+        let playerHit = false;
+
+        // Check nearby highway NPC vehicles occupying this exact lane
+        for (let vi = 0; vi < this.vehicles.length; vi++) {
+          const v = this.vehicles[vi];
+          if (!v.isHighway || v.destroyed || !v.rig.group.visible) continue;
+          if (Math.abs(v.y - def.height) > 2.6) continue;
+          const along = def.axis === 'x' ? v.x : v.z;
+          const perp = def.axis === 'x' ? def.coord - v.z : v.x - def.coord;
+          if (Math.abs(perp - lane.localX) > 1.85) continue;
+          const dist = Math.abs(along - def.pos);
+          if (dist > 28) continue;
+
+          if (v === this.activeVehicle) {
+            state = 'open';
+            if (dist < 14) playerHit = true;
+            break;
+          }
+
+          if (v.tollPhase === 'stuck_no_money') {
+            state = 'error';
+            break;
+          }
+          if (v.tollPhase === 'paying') {
+            state = 'paying';
+          } else if (v.tollPhase === 'passed' && dist < 18) {
+            state = 'open';
+          } else if (lane.mode !== 'tng' && dist < 24) {
+            state = 'open';
+          }
+        }
+
+        if (playerHit && this.playerTollChimeCooldown <= 0 && !this.insideInterior && !this.insideStation) {
+          this.playerTollChimeCooldown = 4.0;
+          this.sound.playCountdownBeep(true, 0.32);
+        }
+
+        lane.modeState = state;
+        lane.targetAngle = state === 'open' ? 1.24 : 0.0;
+        lane.angle = THREE.MathUtils.damp(lane.angle, lane.targetAngle, state === 'open' ? 8.5 : 5.5, dt);
+        const dirMul = lane.localX < 0 ? 1 : -1;
+        lane.barrierPivot.rotation.z = dirMul * lane.angle;
+
+        if (state === 'error') {
+          const blink = Math.sin(time * 12 + l) > 0;
+          lane.statusLightMat.color.setHex(blink ? 0xef4444 : 0x7f1d1d);
+          lane.readerGlowMat.color.setHex(blink ? 0xef4444 : 0x991b1b);
+          lane.alertBanner.visible = true;
+          lane.alertBanner.scale.setScalar(blink ? 1.04 : 0.96);
+        } else if (state === 'paying') {
+          lane.statusLightMat.color.setHex(0xf59e0b);
+          lane.readerGlowMat.color.setHex(0xfde047);
+          lane.alertBanner.visible = false;
+        } else if (state === 'open') {
+          lane.statusLightMat.color.setHex(0x22c55e);
+          lane.readerGlowMat.color.setHex(lane.mode === 'rfid' ? 0x4ade80 : lane.mode === 'smarttag' ? 0xfacc15 : 0x22c55e);
+          lane.alertBanner.visible = false;
+        } else {
+          lane.statusLightMat.color.setHex(0xf59e0b);
+          lane.readerGlowMat.color.setHex(0x38bdf8);
+          lane.alertBanner.visible = false;
+        }
+      }
+    }
   }
 
   private updateNPCs(dt: number): void {
@@ -6721,17 +7241,17 @@ export class KLGameEngine {
       }
     }
 
-    // Building collapse animations
-    for (const b of this.buildings) {
-      if (b.state === 'destroyed' && b.collapseProgress < 1) {
-        b.collapseProgress = Math.min(1, b.collapseProgress + dt * 0.72);
-        const ease = b.collapseProgress * b.collapseProgress;
-        b.intactGroup.position.y = -ease * (b.def.h * 0.96);
-        b.intactGroup.rotation.z = ease * b.tiltDirX * 0.22;
-        b.intactGroup.rotation.x = ease * b.tiltDirZ * 0.2;
-        if (b.collapseProgress >= 1) {
-          b.intactGroup.visible = false;
-        }
+    // Building collapse animations (iterate active list only instead of all 550+ buildings!)
+    for (let ci = this.collapsingBuildings.length - 1; ci >= 0; ci--) {
+      const b = this.collapsingBuildings[ci];
+      b.collapseProgress = Math.min(1, b.collapseProgress + dt * 0.72);
+      const ease = b.collapseProgress * b.collapseProgress;
+      b.intactGroup.position.y = -ease * (b.def.h * 0.96);
+      b.intactGroup.rotation.z = ease * b.tiltDirX * 0.22;
+      b.intactGroup.rotation.x = ease * b.tiltDirZ * 0.2;
+      if (b.collapseProgress >= 1) {
+        b.intactGroup.visible = false;
+        this.collapsingBuildings.splice(ci, 1);
       }
     }
   }
@@ -6764,6 +7284,49 @@ export class KLGameEngine {
       this.sound,
       allowFireworkAudio,
     );
+
+    // Update River of Life flow, Masjid Jamek lighting & KL Football Field NYE 2027 Countdown!
+    const nightFactor = this.timeOfDay === 'night' ? 1 : this.timeOfDay === 'sunset' ? 0.45 : 0;
+    this.klLandmarks?.update(t, nightFactor);
+    if (this.nyeEvent) {
+      const nyeRes = this.nyeEvent.update(
+        dt,
+        this.timeHour,
+        nightFactor,
+        this.playerX,
+        this.playerZ,
+        this.camera.position,
+        this.sound,
+        allowFireworkAudio,
+      );
+      this.nyeHudState = nyeRes.hud;
+      if (nyeRes.justHitMidnight) {
+        this.fireworks.triggerSalvo(this.camera.position, this.sound, allowFireworkAudio);
+        this.crimeBanner = 'WELCOME TO 2027! Fireworks erupting over KL Football Field!';
+        this.crimeBannerTimer = 6.0;
+      }
+
+      // Outdoor NYE Bazaar Food & Boutique stall shopping proximity check!
+      if (!this.insideInterior && !this.activeVehicle && !this.insideStation) {
+        const hitStall = nyeRes.hud.active
+          ? this.nyeEvent.findNearbyStall(this.playerX, this.playerZ)
+          : null;
+        if (hitStall && hitStall.id !== this.activeOutdoorStallId) {
+          this.activeOutdoorStallId = hitStall.id;
+          this.activeShop = hitStall.shop;
+        } else if (!hitStall && this.activeOutdoorStallId) {
+          this.activeOutdoorStallId = null;
+          this.activeShop = null;
+          this.shopMenuOpen = false;
+        }
+      } else if (this.activeOutdoorStallId) {
+        this.activeOutdoorStallId = null;
+        if (!this.insideInterior) {
+          this.activeShop = null;
+          this.shopMenuOpen = false;
+        }
+      }
+    }
 
     // Animate active interior: dealership turntable OR mall escalators/crowds/lion dance!
     if (this.insideInterior) {
@@ -6953,6 +7516,10 @@ export class KLGameEngine {
       pc.rig.group.visible = true;
       pc.rig.group.position.set(wx, wy, wz);
       pc.rig.group.rotation.set(pitch, Math.atan2(headingX, headingZ), 0, 'YXZ');
+      const rampSpin = (pc.speed * totalTravel * dt) / 0.36;
+      for (let wi = 0; wi < pc.rig.wheels.length; wi++) {
+        pc.rig.wheels[wi].rotation.x += rampSpin;
+      }
     }
 
     // Update all articulated Monorail KL (2-Car) & LRT KL (6-Car) trains on their respective closed loops!
@@ -7242,16 +7809,36 @@ export class KLGameEngine {
       const wy = av.y + eye.y;
       const wz = av.z - eye.x * sinY + eye.z * cosY;
 
+      // Lower near clip plane inside the cabin so steering wheel & dashboard never clip out
+      let projDirty = false;
+      if (this.camera.near > 0.08) {
+        this.camera.near = 0.06;
+        projDirty = true;
+      }
+
+      // Lightweight interior cabin dome light (active ONLY in cockpit mode) so wheel & dash pop at night
+      if (!this.cockpitLight) {
+        this.cockpitLight = new THREE.PointLight(0xffe8cc, 1.35, 3.8, 1.4);
+        this.scene.add(this.cockpitLight);
+      }
+      this.cockpitLight.visible = true;
+      this.cockpitLight.position.set(
+        av.x + (eye.x * 0.45) * cosY + (eye.z + 0.25) * sinY,
+        av.y + eye.y + 0.12,
+        av.z - (eye.x * 0.45) * sinY + (eye.z + 0.25) * cosY,
+      );
+
       _vecA.set(wx, wy, wz);
       this.currentCamPos.copy(_vecA);
 
-      // Slight head-look with steering + manual mouse drag pitch
-      const lookYaw = av.yaw - av.steerAngle * 0.25;
-      const pitch = THREE.MathUtils.clamp(this.camPitch - 0.04, -0.28, 0.35);
+      // Interactive head-look around the car interior (drag or pointer lock) + subtle steering glance
+      const lookYaw = av.yaw - av.steerAngle * 0.18 + this.cockpitYawOffset;
+      const pitch = THREE.MathUtils.clamp(this.cockpitPitchOffset, -0.68, 0.48);
+      const cosP = Math.cos(pitch);
       _vecB.set(
-        wx + Math.sin(lookYaw) * 24,
-        wy + Math.sin(pitch) * 14 - 0.45,
-        wz + Math.cos(lookYaw) * 24,
+        wx + Math.sin(lookYaw) * cosP * 20,
+        wy + Math.sin(pitch) * 20,
+        wz + Math.cos(lookYaw) * cosP * 20,
       );
       this.currentLookAt.copy(_vecB);
 
@@ -7265,13 +7852,23 @@ export class KLGameEngine {
       this.camera.lookAt(this.currentLookAt);
 
       const speedKmhC = Math.abs(av.speed) * 3.6;
-      const desiredFovC = 66 + Math.min(12, speedKmhC * 0.1);
+      const desiredFovC = 74 + Math.min(8, speedKmhC * 0.08);
       if (Math.abs(this.camera.fov - desiredFovC) > 0.1) {
         this.camera.fov = THREE.MathUtils.damp(this.camera.fov, desiredFovC, 6, dt);
+        projDirty = true;
+      }
+      if (projDirty) {
         this.camera.updateProjectionMatrix();
       }
       this.sunLight.target.position.set(this.playerX, this.playerY, this.playerZ);
       return;
+    }
+
+    // Restore crisp exterior z-buffer near plane & hide interior dome light outside cockpit mode
+    if (this.cockpitLight) this.cockpitLight.visible = false;
+    if (this.camera.near < 0.4) {
+      this.camera.near = 0.45;
+      this.camera.updateProjectionMatrix();
     }
 
     const isIndoor = (!!this.insideInterior && this.insideInterior !== 'merdeka_deck') || !!this.insideStation;
@@ -7346,8 +7943,8 @@ export class KLGameEngine {
       enterPrompt = `Press F to ${linkDoor.label}`;
     } else if (this.insideInterior && this.isNearInteriorExit() && activePortal) {
       enterPrompt = `Press F to exit ${activePortal.name}`;
-    } else if (this.insideInterior && this.activeShop && !this.shopMenuOpen) {
-      enterPrompt = `Press E to shop at ${this.activeShop.name}`;
+    } else if (this.activeShop && !this.shopMenuOpen && !this.activeVehicle) {
+      enterPrompt = `Press E to buy at ${this.activeShop.name}`;
     } else if (stPortal) {
       enterPrompt = stPortal.underground
         ? `Press F to descend to ${stPortal.name}`
@@ -7474,6 +8071,7 @@ export class KLGameEngine {
       activeShop: this.activeShop ? { ...this.activeShop } : null,
       shopMenuOpen: this.shopMenuOpen,
       ownedShopItems: { ...this.ownedShopItems },
+      nyeEvent: this.nyeHudState ? { ...this.nyeHudState } : null,
     });
   }
 
@@ -7831,16 +8429,43 @@ export class KLGameEngine {
       this.birdsEyePos.z = THREE.MathUtils.clamp(this.birdsEyePos.z, -WORLD_HALF_SIZE, WORLD_HALF_SIZE);
       return;
     }
+    const inCockpit = !!this.activeVehicle && this.vehicleCamMode === 'cockpit';
     if (this.pointerLocked) {
-      this.camYaw -= e.movementX * 0.0028;
-      this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * 0.0022, -0.22, 0.9);
+      if (inCockpit) {
+        this.cockpitYawOffset = THREE.MathUtils.clamp(
+          this.cockpitYawOffset - e.movementX * 0.0032,
+          -2.1,
+          2.1,
+        );
+        this.cockpitPitchOffset = THREE.MathUtils.clamp(
+          this.cockpitPitchOffset - e.movementY * 0.0024,
+          -0.68,
+          0.48,
+        );
+      } else {
+        this.camYaw -= e.movementX * 0.0028;
+        this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * 0.0022, -0.22, 0.9);
+      }
     } else if (this.isDraggingLook) {
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-      this.camYaw -= dx * 0.0045;
-      this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0035, -0.22, 0.9);
+      if (inCockpit) {
+        this.cockpitYawOffset = THREE.MathUtils.clamp(
+          this.cockpitYawOffset - dx * 0.0052,
+          -2.1,
+          2.1,
+        );
+        this.cockpitPitchOffset = THREE.MathUtils.clamp(
+          this.cockpitPitchOffset - dy * 0.0038,
+          -0.68,
+          0.48,
+        );
+      } else {
+        this.camYaw -= dx * 0.0045;
+        this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0035, -0.22, 0.9);
+      }
     }
   }
 
@@ -7940,6 +8565,8 @@ export class KLGameEngine {
     this.renderer.domElement.removeEventListener('wheel', this.handleWheelBound);
 
     this.fireworks.dispose();
+    this.klLandmarks?.dispose();
+    this.nyeEvent?.dispose();
     this.sound.dispose();
     this.textures.dispose();
     this.envMapTex?.dispose();
