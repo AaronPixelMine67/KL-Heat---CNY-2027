@@ -292,9 +292,9 @@ export function mergeStaticCitySubtree(
   const targetParent = options.targetParent ?? root;
 
   // Separate high-frequency repeating textures from low-frequency sign/banner CanvasTextures
-  // and atlas-pack the low-frequency ones into ONE single draw call per (kind, doubleSide)!
+  // and atlas-pack the low-frequency ones (both standard and self-emissive signs!) into ONE draw call each!
   const finalBuckets: BatchBucket[] = [];
-  const atlasGroups = new Map<string, BatchBucket[]>();
+  const atlasGroups = new Map<string, { list: BatchBucket[]; emissive: boolean }>();
 
   for (const bucket of buckets.values()) {
     if (bucket.geoms.length === 0) continue;
@@ -309,35 +309,39 @@ export function mergeStaticCitySubtree(
       (img as HTMLCanvasElement).width <= 1024 &&
       (img as HTMLCanvasElement).height <= 512;
 
+    const sameEmMap =
+      !!bucket.emissiveMap &&
+      !!bucket.map &&
+      bucket.emissiveMap.source?.uuid === bucket.map.source?.uuid;
+
     if (
       isCanvasLike &&
-      !bucket.emissiveMap &&
-      !bucket.hasEmissive &&
+      ((!bucket.emissiveMap && !bucket.hasEmissive) || sameEmMap) &&
       bucket.geoms.length <= 6 &&
       !hasOutOfUnitUv(bucket.geoms)
     ) {
-      const aKey = `${bucket.kind}|${bucket.doubleSide ? '2' : '1'}`;
-      let list = atlasGroups.get(aKey);
-      if (!list) {
-        list = [];
-        atlasGroups.set(aKey, list);
+      const aKey = `${sameEmMap ? 'em' : 'noem'}|${bucket.kind}|${bucket.doubleSide ? '2' : '1'}`;
+      let entry = atlasGroups.get(aKey);
+      if (!entry) {
+        entry = { list: [], emissive: sameEmMap };
+        atlasGroups.set(aKey, entry);
       }
-      list.push(bucket);
+      entry.list.push(bucket);
     } else {
       finalBuckets.push(bucket);
     }
   }
 
-  for (const [aKey, list] of atlasGroups.entries()) {
-    if (list.length <= 1) {
-      finalBuckets.push(...list);
+  for (const [aKey, entry] of atlasGroups.entries()) {
+    if (entry.list.length <= 1) {
+      finalBuckets.push(...entry.list);
       continue;
     }
-    const packed = packBucketsIntoAtlas(list, aKey);
+    const packed = packBucketsIntoAtlas(entry.list, aKey, entry.emissive);
     if (packed) {
       finalBuckets.push(packed);
     } else {
-      finalBuckets.push(...list);
+      finalBuckets.push(...entry.list);
     }
   }
 
@@ -426,7 +430,7 @@ function hasOutOfUnitUv(geoms: THREE.BufferGeometry[]): boolean {
   return false;
 }
 
-function packBucketsIntoAtlas(list: BatchBucket[], aKey: string): BatchBucket | null {
+function packBucketsIntoAtlas(list: BatchBucket[], aKey: string, emissive = false): BatchBucket | null {
   try {
     const count = list.length;
     const cols = Math.ceil(Math.sqrt(count));
@@ -448,8 +452,8 @@ function packBucketsIntoAtlas(list: BatchBucket[], aKey: string): BatchBucket | 
       kind: list[0].kind,
       map: null,
       emissiveMap: null,
-      emissiveHex: 0x000000,
-      hasEmissive: false,
+      emissiveHex: emissive ? 0xffffff : 0x000000,
+      hasEmissive: emissive,
       doubleSide: list[0].doubleSide,
       geoms: [],
       vertOffsets: [],
@@ -502,6 +506,9 @@ function packBucketsIntoAtlas(list: BatchBucket[], aKey: string): BatchBucket | 
     atlasTex.wrapT = THREE.ClampToEdgeWrapping;
     atlasTex.needsUpdate = true;
     combined.map = atlasTex;
+    if (emissive) {
+      combined.emissiveMap = atlasTex;
+    }
     void aKey;
     return combined;
   } catch {
@@ -645,7 +652,7 @@ export function optimizeVehicleMeshCount(
   const hasProtectedDescendant = (obj: THREE.Object3D): boolean => {
     let found = false;
     obj.traverse((child) => {
-      if (child !== obj && (effectiveKeep.has(child) || child.userData?.keepInCockpit)) {
+      if (child !== obj && (effectiveKeep.has(child) || (!aggressive && child.userData?.keepInCockpit))) {
         found = true;
       }
     });
@@ -654,7 +661,7 @@ export function optimizeVehicleMeshCount(
 
   group.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh || (obj as THREE.InstancedMesh).isInstancedMesh) return;
-    if (isInsideKeep(obj) || obj.userData?.keepInCockpit || hasProtectedDescendant(obj)) return;
+    if (isInsideKeep(obj) || (!aggressive && obj.userData?.keepInCockpit) || hasProtectedDescendant(obj)) return;
     const mesh = obj as THREE.Mesh;
     if (Array.isArray(mesh.material) || !mesh.geometry) return;
     if (

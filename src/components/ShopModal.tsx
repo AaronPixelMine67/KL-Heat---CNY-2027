@@ -31,8 +31,8 @@ export function ShopModal({ shop, cash, ownedItems, onBuy, onClose }: ShopModalP
             {shop.name}
           </h2>
           <div className="text-[11px] text-amber-100/80 mt-0.5">
-            {shop.mallName === 'KL Football Field Bazaar'
-              ? 'Welcome to 2027 · NYE Night Bazaar'
+            {shop.mallName === 'KL Football Field CNY Bazaar'
+              ? '恭喜发财 · CNY 2027 Festival Bazaar'
               : '恭喜发财 · CNY 2027 Festive Counter'}
           </div>
         </div>

@@ -481,9 +481,18 @@ function makeMandarinTree(scale = 1): THREE.Group {
   return g;
 }
 
-/** Build the exterior 3D structure placed on the player's custom plot (x: 330, z: -30) */
-export function buildPropertyExterior(type: PropertyType): THREE.Group {
+export interface PropertyExteriorOptions {
+  lotLabel?: string;
+  forSalePrice?: number;
+  gateOpen?: boolean;
+}
+
+/** Build the exterior 3D structure placed on any custom property plot */
+export function buildPropertyExterior(type: PropertyType, options?: PropertyExteriorOptions): THREE.Group {
   const g = new THREE.Group();
+  const lotLabel = options?.lotLabel ?? 'MY PROPERTY PLOT';
+  const forSalePrice = options?.forSalePrice ?? 0;
+  const gateOpen = options?.gateOpen ?? false;
   const grassMat = new THREE.MeshStandardMaterial({ color: 0x3b7a3d, roughness: 0.92 });
   const paveMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.78 });
   const stoneMat = new THREE.MeshStandardMaterial({ color: 0xe7dfd1, roughness: 0.68 });
@@ -545,13 +554,17 @@ export function buildPropertyExterior(type: PropertyType): THREE.Group {
     east.position.set(21.8, 0.2, 0);
     g.add(east);
 
-    // Big welcoming "AVAILABLE LOT · BUILD HERE" sign
+    // Big welcoming "AVAILABLE LOT · BUILD HERE" or "FOR SALE" sign
+    const signTitle = forSalePrice > 0 ? `${lotLabel.toUpperCase()} · FOR SALE` : lotLabel.toUpperCase();
+    const signSub = forSalePrice > 0
+      ? `RM ${forSalePrice.toLocaleString()} · PRESS [F] TO BUY`
+      : 'PRESS [F] TO SPAWN A HOUSE';
     const signTex = makeSignTexture(
-      'MY PROPERTY PLOT',
-      'PRESS [F] TO SPAWN A HOUSE',
-      '#0f172a',
+      signTitle,
+      signSub,
+      forSalePrice > 0 ? '#1e1b4b' : '#0f172a',
       '#f8fafc',
-      '#f59e0b',
+      forSalePrice > 0 ? '#22c55e' : '#f59e0b',
       640,
       200,
     );
@@ -628,18 +641,21 @@ export function buildPropertyExterior(type: PropertyType): THREE.Group {
     numPlate.position.set(10.6, 1.65, 18.0);
     g.add(numPlate);
 
-    // Motorized black-and-gold slatted sliding gate (partially slid open!)
+    // Motorized black-and-gold slatted sliding gate (solid when closed, slides cleanly open!)
     const gateLeaf = new THREE.Group();
-    gateLeaf.position.set(-4.6, 0, 17.55); // leaves spacious 8m clear entry opening
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.2, 0.14), wallDarkMat);
+    const closedX = 0;
+    const openX = -10.8;
+    gateLeaf.position.set(gateOpen ? openX : closedX, 0, 17.55);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(15.2, 2.3, 0.18), wallDarkMat);
     frame.position.y = 1.2;
     gateLeaf.add(frame);
-    for (let s = -3.1; s <= 3.1; s += 0.62) {
-      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.0, 0.18), goldMat);
+    for (let s = -7.0; s <= 7.0; s += 0.65) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.1, 0.22), goldMat);
       slat.position.set(s, 1.2, 0);
       gateLeaf.add(slat);
     }
     g.add(gateLeaf);
+    g.userData.gateAnim = { kind: 'slide', node: gateLeaf, closedX, openX };
 
     // Paved travertine driveway & covered car porch
     const drive = new THREE.Mesh(new THREE.BoxGeometry(14.5, 0.18, 26), paveMat);
@@ -827,28 +843,31 @@ export function buildPropertyExterior(type: PropertyType): THREE.Group {
     gateSign.position.set(0, 6.8, 20.5);
     g.add(gateSign);
 
-    // Wide swung-open wrought-iron double gates
+    // Solid twin wrought-iron swing gates (smoothly swing closed/open!)
+    const swingLeaves: Array<{ node: THREE.Group; sign: number }> = [];
     [-6.6, 6.6].forEach((gx, idx) => {
       const sign = idx === 0 ? 1 : -1;
       const leaf = new THREE.Group();
       leaf.position.set(gx, 0, 20.1);
-      leaf.rotation.y = sign * 0.78; // wide welcoming open posture!
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.16, 0.16), ironMat);
-      bar.position.set(sign * 2.8, 2.8, 0);
+      leaf.rotation.y = gateOpen ? sign * 1.18 : 0;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.18, 0.18), ironMat);
+      bar.position.set(sign * 3.2, 2.8, 0);
       leaf.add(bar);
-      const bot = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.18, 0.18), ironMat);
-      bot.position.set(sign * 2.8, 0.45, 0);
+      const bot = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.2, 0.2), ironMat);
+      bot.position.set(sign * 3.2, 0.45, 0);
       leaf.add(bot);
-      for (let i = 0; i <= 10; i++) {
-        const picket = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 3.2, 6), ironMat);
-        picket.position.set(sign * (0.4 + i * 0.48), 1.75, 0);
+      for (let i = 0; i <= 12; i++) {
+        const picket = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.2, 6), ironMat);
+        picket.position.set(sign * (0.35 + i * 0.5), 1.75, 0);
         leaf.add(picket);
         const spear = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.32, 6), goldMat);
-        spear.position.set(sign * (0.4 + i * 0.48), 3.45, 0);
+        spear.position.set(sign * (0.35 + i * 0.5), 3.45, 0);
         leaf.add(spear);
       }
       g.add(leaf);
+      swingLeaves.push({ node: leaf, sign });
     });
+    g.userData.gateAnim = { kind: 'swing', leaves: swingLeaves };
 
     // Security Guardhouse next to huge gate
     const ghBody = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.2, 4.0), cream);
@@ -1131,6 +1150,32 @@ export function buildPropertyExterior(type: PropertyType): THREE.Group {
     const cpLanterns = makeLanternString(5, 18, 0.88);
     cpLanterns.position.set(-5.0, 5.2, 17.5);
     g.add(cpLanterns);
+
+    // Solid perimeter front low wall & motorized sliding bronze gate for Condo Compound
+    [-15.2, 15.2].forEach((fx) => {
+      const fw = new THREE.Mesh(new THREE.BoxGeometry(12.2, 2.1, 0.55), stoneMat);
+      fw.position.set(fx, 1.05, 17.6);
+      g.add(fw);
+    });
+    [-8.6, 8.6].forEach((px) => {
+      const pil = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.8, 1.1), frameDark);
+      pil.position.set(px, 1.4, 17.6);
+      g.add(pil);
+    });
+    const cGate = new THREE.Group();
+    const cClosedX = 0;
+    const cOpenX = -10.5;
+    cGate.position.set(gateOpen ? cOpenX : cClosedX, 0, 17.65);
+    const cFrame = new THREE.Mesh(new THREE.BoxGeometry(15.6, 2.0, 0.16), frameDark);
+    cFrame.position.y = 1.1;
+    cGate.add(cFrame);
+    for (let sx = -7.0; sx <= 7.0; sx += 1.0) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.85, 0.2), goldMat);
+      bar.position.set(sx, 1.1, 0);
+      cGate.add(bar);
+    }
+    g.add(cGate);
+    g.userData.gateAnim = { kind: 'slide', node: cGate, closedX: cClosedX, openX: cOpenX };
     return g;
   }
 
@@ -1233,10 +1278,14 @@ export function buildPropertyExterior(type: PropertyType): THREE.Group {
   const boomPost = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.35, 0.45), hazardYellow);
   boomPost.position.set(-4.2, 0.85, podZ + podD * 0.5 + 1.4);
   g.add(boomPost);
-  const boomArm = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.14, 0.14), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
-  boomArm.position.set(-2.1, 1.35, podZ + podD * 0.5 + 1.4);
-  boomArm.rotation.z = 0.25; // raised welcoming barrier
-  g.add(boomArm);
+  const boomPivot = new THREE.Group();
+  boomPivot.position.set(-4.2, 1.35, podZ + podD * 0.5 + 1.4);
+  const boomArm = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.16, 0.16), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+  boomArm.position.set(4.3, 0, 0);
+  boomPivot.add(boomArm);
+  boomPivot.rotation.z = gateOpen ? 1.32 : 0;
+  g.add(boomPivot);
+  g.userData.gateAnim = { kind: 'boom', node: boomPivot };
 
   // 24-Storey Executive Glass Tower soaring cleanly above the parking podium!
   const podiumTopY = 0.2 + numLevels * levelH;
@@ -1358,6 +1407,121 @@ export function buildPropertyInterior(
     eBoard.position.set(0, 3.7, hd - 0.36);
     eBoard.rotation.y = Math.PI;
     group.add(eBoard);
+
+    // Realistic architectural baseboards, crown molding & recessed LED ceiling light cove
+    const baseTrim = new THREE.MeshStandardMaterial({ color: 0x262626, roughness: 0.4 });
+    const coveGlow = new THREE.MeshBasicMaterial({ color: 0xfff3d4 });
+    [-hd + 0.25, hd - 0.25].forEach((tz) => {
+      const bb = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 - 0.4, 0.24, 0.12), baseTrim);
+      bb.position.set(0, 0.12, tz);
+      group.add(bb);
+      const cm = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 - 0.4, 0.22, 0.18), baseTrim);
+      cm.position.set(0, height - 0.2, tz);
+      group.add(cm);
+      const led = new THREE.Mesh(new THREE.BoxGeometry(hw * 1.8, 0.08, 0.14), coveGlow);
+      led.position.set(0, height - 0.32, tz + (tz < 0 ? 0.3 : -0.3));
+      group.add(led);
+    });
+    [-hw + 0.25, hw - 0.25].forEach((tx) => {
+      const bb = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, hd * 2 - 0.4), baseTrim);
+      bb.position.set(tx, 0.12, 0);
+      group.add(bb);
+      const cm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, hd * 2 - 0.4), baseTrim);
+      cm.position.set(tx, height - 0.2, 0);
+      group.add(cm);
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, hd * 1.8), coveGlow);
+      led.position.set(tx + (tx < 0 ? 0.3 : -0.3), height - 0.32, 0);
+      group.add(led);
+    });
+  };
+
+  // Shared realistic furnishing helper (kitchen appliances, dining chairs, art frames, curtains, lamps, pillows)
+  const addHomeRealism = (kitchenX: number, kitchenZ: number, diningX: number, diningZ: number, sofaX: number, sofaZ: number) => {
+    const steel = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.78, roughness: 0.24 });
+    const cabMat = new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.55 });
+    const chairFab = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
+    const artColors = [0xb91c1c, 0x0f766e, 0xd97706, 0x1d4ed8];
+    const warmBulb = new THREE.MeshBasicMaterial({ color: 0xffe4b5 });
+
+    // Full built-in kitchen cabinetry wall + stainless double-door fridge + stove range hood
+    const cabBack = new THREE.Mesh(new THREE.BoxGeometry(8.2, 1.15, 0.9), cabMat);
+    cabBack.position.set(kitchenX, 0.58, kitchenZ - 3.6);
+    group.add(cabBack);
+    const cabUpper = new THREE.Mesh(new THREE.BoxGeometry(6.2, 1.4, 0.6), cabMat);
+    cabUpper.position.set(kitchenX - 1.0, 3.0, kitchenZ - 3.75);
+    group.add(cabUpper);
+    const fridge = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.7, 1.1), steel);
+    fridge.position.set(kitchenX + 3.2, 1.35, kitchenZ - 3.55);
+    group.add(fridge);
+    const fridgeLine = new THREE.Mesh(new THREE.BoxGeometry(0.05, 2.55, 1.14), darkTrim);
+    fridgeLine.position.set(kitchenX + 3.2, 1.35, kitchenZ - 3.55);
+    group.add(fridgeLine);
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.45, 1.0), steel);
+    hood.position.set(kitchenX - 0.8, 2.35, kitchenZ - 3.55);
+    group.add(hood);
+    // 3 bar stools tucked along kitchen island
+    for (let i = -1; i <= 1; i++) {
+      const st = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.82, 10), darkTrim);
+      st.position.set(kitchenX + i * 1.9, 0.42, kitchenZ + 1.55);
+      group.add(st);
+      const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.1, 10), timber);
+      seat.position.set(kitchenX + i * 1.9, 0.85, kitchenZ + 1.55);
+      group.add(seat);
+    }
+
+    // 6 upholstered dining chairs + centerpiece vase around dining table
+    for (let i = -1; i <= 1; i++) {
+      [-1.75, 1.75].forEach((czOff) => {
+        const ch = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.52, 0.7), chairFab);
+        ch.position.set(diningX + i * 1.85, 0.48, diningZ + czOff);
+        group.add(ch);
+        const bk = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.65, 0.12), chairFab);
+        bk.position.set(diningX + i * 1.85, 0.92, diningZ + czOff + (czOff > 0 ? 0.32 : -0.32));
+        group.add(bk);
+      });
+    }
+    const vase = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 0.48, 8), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2 }));
+    vase.position.set(diningX, 1.24, diningZ);
+    group.add(vase);
+
+    // Living room throw pillows, standing floor lamp & framed wall art
+    [-1.8, 0, 1.8].forEach((ox, idx) => {
+      const p = new THREE.Mesh(
+        new THREE.BoxGeometry(0.65, 0.48, 0.22),
+        new THREE.MeshStandardMaterial({ color: artColors[idx % artColors.length], roughness: 0.9 }),
+      );
+      p.position.set(sofaX + ox, 0.78, sofaZ + 0.35);
+      group.add(p);
+    });
+    const lampStand = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.24, 2.35, 8), gold);
+    lampStand.position.set(sofaX - 4.0, 1.18, sofaZ - 0.5);
+    group.add(lampStand);
+    const lampShade = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.44, 0.55, 10), warmBulb);
+    lampShade.position.set(sofaX - 4.0, 2.45, sofaZ - 0.5);
+    group.add(lampShade);
+
+    // Framed modern gallery artwork along side walls
+    [-hw + 0.28, hw - 0.28].forEach((ax, sideIdx) => {
+      [-6, 6].forEach((az, i) => {
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.2, 3.0), gold);
+        frame.position.set(ax, 3.2, az);
+        group.add(frame);
+        const canvas = new THREE.Mesh(
+          new THREE.BoxGeometry(0.13, 1.9, 2.65),
+          new THREE.MeshStandardMaterial({ color: artColors[(sideIdx * 2 + i) % artColors.length], roughness: 0.65 }),
+        );
+        canvas.position.set(ax, 3.2, az);
+        group.add(canvas);
+      });
+    });
+
+    // Floor-to-ceiling pleated curtains framing the panoramic rear window
+    const curtainMat = new THREE.MeshStandardMaterial({ color: 0xe5e0d8, roughness: 0.92 });
+    [-hw + 2.2, hw - 2.2].forEach((cxOff) => {
+      const curt = new THREE.Mesh(new THREE.BoxGeometry(3.2, 8.6, 0.55), curtainMat);
+      curt.position.set(cxOff, 4.3, -hd + 0.65);
+      group.add(curt);
+    });
   };
 
   if (type === 'double_storey') {
@@ -1463,6 +1627,23 @@ export function buildPropertyInterior(
     const dsMandUp = makeMandarinTree(0.95);
     dsMandUp.position.set(-14.5, 4.62, -13.5);
     group.add(dsMandUp);
+
+    // Realistic built-in kitchen, appliances, chairs, artwork, curtains & master suite nightstands/wardrobe
+    addHomeRealism(10.5, -5.5, 9.5, 4.5, -8.5, 6.2);
+    const headboard = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.9, 0.35), new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.75 }));
+    headboard.position.set(11.0, 5.55, -14.95);
+    group.add(headboard);
+    [-2.8, 2.8].forEach((nx) => {
+      const ns = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.75, 0.9), timber);
+      ns.position.set(11.0 + nx, 4.98, -14.5);
+      group.add(ns);
+      const bLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.42, 8), new THREE.MeshBasicMaterial({ color: 0xffe4b5 }));
+      bLamp.position.set(11.0 + nx, 5.58, -14.5);
+      group.add(bLamp);
+    });
+    const wardrobe = new THREE.Mesh(new THREE.BoxGeometry(4.6, 3.6, 0.85), new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.35 }));
+    wardrobe.position.set(16.8, 6.42, -12.6);
+    group.add(wardrobe);
 
     const escalators: MallEscalatorDef[] = [
       {
@@ -1597,6 +1778,7 @@ export function buildPropertyInterior(
     bgMandR.position.set(5.8, 0, 14.5);
     group.add(bgMandR);
 
+    addHomeRealism(-10.5, -13.0, 0, -9.5, -13.5, 8.2);
     return {
       group,
       light,
@@ -1695,6 +1877,7 @@ export function buildPropertyInterior(
     cpMandR.position.set(18.5, 0.18, 12.5);
     group.add(cpMandR);
 
+    addHomeRealism(10.5, 5.5, 0, 9.5, -9.5, 7.5);
     return {
       group,
       light,

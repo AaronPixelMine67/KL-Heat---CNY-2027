@@ -471,6 +471,8 @@ export function SettingsModal({
                         ['taxi', 'Malaysian Teksi KL'],
                         ['police', 'PDRM Civic Type R'],
                         ['bus', 'Rapid KL Bus (B101)'],
+                        ['coach', 'Express Coach (KL–PG)'],
+                        ['semi', 'Heavy-Duty Semi Truck'],
                       ] as Array<[VehicleType, string]>
                     ).map(([type, label]) => (
                       <button
@@ -815,8 +817,8 @@ export function SettingsModal({
 
                   <div className="pt-2 border-t border-white/10 flex flex-col gap-2">
                     <ToggleRow
-                      label="CNY Midnight Fireworks"
-                      hint="Auto-launches colorful aerial shells over Petronas Twin Towers & Merdeka 118 (21:00–04:30)"
+                      label="CNY & All-Mall Fireworks"
+                      hint="Auto-launches rooftop aerial shells at every KL mall, Petronas Twin Towers & Merdeka 118 (18:00–05:00)"
                       enabled={hud.fireworksEnabled}
                       onToggle={onToggleFireworks}
                     />
@@ -829,7 +831,7 @@ export function SettingsModal({
                       className="w-full py-2 px-3 flex items-center justify-center gap-2 text-xs font-semibold bg-red-600/85 hover:bg-red-500 text-amber-200 border border-amber-400/50 transition-colors cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>Launch Midnight Fireworks Show (00:00)</span>
+                      <span>Launch All-Mall Midnight Fireworks (00:00)</span>
                     </button>
                   </div>
                 </div>

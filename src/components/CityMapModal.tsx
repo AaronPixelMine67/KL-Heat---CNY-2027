@@ -1,6 +1,8 @@
 import { Eye, TrainFront, X } from 'lucide-react';
 import {
   ALL_TRANSIT_STATIONS,
+  CHINESE_KAMPUNG_BOUNDS,
+  CHINESE_KAMPUNG_POS,
   ENTERABLE_PORTALS,
   HIGHWAY_SEGMENTS,
   KLCC_LAKE_BOUNDS,
@@ -238,6 +240,46 @@ export function CityMapModal({
             <rect x={toMapX(-OUTBOUND_ROAD_END)} y={toMapY(-ROAD_WIDTH * 0.5)} width={(OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale} height={ROAD_WIDTH * scale} fill="#334155" />
             <rect x={toMapX(-ROAD_WIDTH * 0.5)} y={toMapY(RING_ROAD_COORD)} width={ROAD_WIDTH * scale} height={(OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale} fill="#334155" />
             <rect x={toMapX(-300 - ROAD_WIDTH * 0.5)} y={toMapY(-OUTBOUND_ROAD_END)} width={ROAD_WIDTH * scale} height={(OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale} fill="#334155" />
+
+            {/* Chinese Kampung (CNY Edition) village overlay on top of split roads */}
+            <g>
+              <rect
+                x={toMapX(CHINESE_KAMPUNG_BOUNDS.minX)}
+                y={toMapY(CHINESE_KAMPUNG_BOUNDS.minZ)}
+                width={(CHINESE_KAMPUNG_BOUNDS.maxX - CHINESE_KAMPUNG_BOUNDS.minX) * scale}
+                height={(CHINESE_KAMPUNG_BOUNDS.maxZ - CHINESE_KAMPUNG_BOUNDS.minZ) * scale}
+                fill="#7f1d1d"
+                stroke="#fbbf24"
+                strokeWidth={1.5}
+              />
+              <line
+                x1={toMapX(CHINESE_KAMPUNG_BOUNDS.minX)}
+                y1={toMapY(CHINESE_KAMPUNG_POS.z)}
+                x2={toMapX(CHINESE_KAMPUNG_BOUNDS.maxX)}
+                y2={toMapY(CHINESE_KAMPUNG_POS.z)}
+                stroke="#383b40"
+                strokeWidth={3.5}
+              />
+              <line
+                x1={toMapX(CHINESE_KAMPUNG_POS.x)}
+                y1={toMapY(CHINESE_KAMPUNG_BOUNDS.minZ)}
+                x2={toMapX(CHINESE_KAMPUNG_POS.x)}
+                y2={toMapY(CHINESE_KAMPUNG_BOUNDS.maxZ)}
+                stroke="#383b40"
+                strokeWidth={2.5}
+              />
+              <text
+                x={toMapX(CHINESE_KAMPUNG_POS.x)}
+                y={toMapY(CHINESE_KAMPUNG_BOUNDS.minZ) - 4}
+                fontSize="8"
+                fontWeight="700"
+                textAnchor="middle"
+                fill="#fde047"
+                style={{ paintOrder: 'stroke', stroke: '#0b0e14', strokeWidth: 2.5 }}
+              >
+                CNY KAMPUNG
+              </text>
+            </g>
 
             {/* Streetlamp warm glow pools along central boulevard & main avenues */}
             {streetLamps.map(([lx, lz], i) => (

@@ -9,6 +9,7 @@ export class SoundEngine {
   private sirenOsc: OscillatorNode | null = null;
   private sirenGain: GainNode | null = null;
   private sirenPhase = 0;
+  private firecrackerTimer = 0.25;
 
   public unlock(): void {
     try {
@@ -94,7 +95,14 @@ export class SoundEngine {
     this.sirenGain = sirGain;
   }
 
-  public updateContinuous(dt: number, inVehicle: boolean, speedRatio: number, sirenIntensity: number): void {
+  public updateContinuous(
+    dt: number,
+    inVehicle: boolean,
+    speedRatio: number,
+    sirenIntensity: number,
+    radioPlaying = true,
+    ambientActive = false,
+  ): void {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
 
@@ -103,8 +111,10 @@ export class SoundEngine {
         this.engineGain.gain.setTargetAtTime(0, now, 0.08);
       } else {
         const clamped = Math.min(1.4, Math.max(0, speedRatio));
+        // Soften vehicle engine hum when radio is not playing so background firecrackers sit over it
+        const engineScale = radioPlaying ? 1.0 : 0.4;
         this.engineOsc.frequency.setTargetAtTime(48 + clamped * 115, now, 0.06);
-        this.engineGain.gain.setTargetAtTime(0.035 + clamped * 0.04, now, 0.08);
+        this.engineGain.gain.setTargetAtTime((0.035 + clamped * 0.04) * engineScale, now, 0.14);
       }
     }
 
@@ -117,6 +127,68 @@ export class SoundEngine {
         this.sirenOsc.frequency.setTargetAtTime(wail, now, 0.03);
         this.sirenGain.gain.setTargetAtTime(Math.min(0.075, sirenIntensity * 0.07), now, 0.1);
       }
+    }
+
+    if (!this.muted && ambientActive && !radioPlaying) {
+      this.firecrackerTimer -= dt;
+      if (this.firecrackerTimer <= 0) {
+        this.playAmbientFirecrackerBurst(inVehicle ? 1.0 : 0.78);
+        this.firecrackerTimer = 0.65 + Math.random() * 0.95;
+      }
+    } else {
+      // Bring ambient firecrackers in smoothly shortly after radio pauses or stops
+      this.firecrackerTimer = Math.min(this.firecrackerTimer, 0.25);
+    }
+  }
+
+  private playAmbientFirecrackerBurst(vol = 1): void {
+    if (this.muted || !this.ctx || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const count = 4 + Math.floor(Math.random() * 6);
+    const farDist = 0.55 + Math.random() * 0.45;
+    let offset = 0;
+
+    for (let i = 0; i < count; i++) {
+      const t = now + offset;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1250 + Math.random() * 1850, t);
+      filter.Q.value = 1.3 + Math.random() * 1.1;
+
+      const gain = this.ctx.createGain();
+      const peak = (0.03 + Math.random() * 0.028) * vol * farDist;
+      const dur = 0.032 + Math.random() * 0.03;
+      gain.gain.setValueAtTime(0.0005, t);
+      gain.gain.linearRampToValueAtTime(peak, t + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      src.start(t);
+      src.stop(t + dur + 0.015);
+
+      // Occasional warm muted paper thump to evoke distant CNY firecracker strings
+      if (i === 0 || (i === count - 1 && Math.random() < 0.65)) {
+        const thump = this.ctx.createBufferSource();
+        thump.buffer = this.noiseBuffer;
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(420 + Math.random() * 180, t);
+        const tg = this.ctx.createGain();
+        tg.gain.setValueAtTime(0.028 * vol * farDist, t);
+        tg.gain.exponentialRampToValueAtTime(0.0008, t + 0.09);
+        thump.connect(lp);
+        lp.connect(tg);
+        tg.connect(this.ctx.destination);
+        thump.start(t);
+        thump.stop(t + 0.11);
+      }
+
+      offset += 0.045 + Math.random() * 0.065;
     }
   }
 

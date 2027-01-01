@@ -91,6 +91,87 @@ export const PROPERTY_CATALOG: PropertySpec[] = [
   },
 ];
 
+export interface PropertyPlotDef {
+  id: number;
+  name: string;
+  district: string;
+  x: number;
+  z: number;
+  doorX: number;
+  doorZ: number;
+  price: number;
+  defaultOwned: boolean;
+  halfW: number;
+  halfD: number;
+  /** Local Z of front perimeter fence wall / gate */
+  gateZ: number;
+  /** Half-width of drive-in gate opening */
+  gateHalfW: number;
+}
+
+export const PROPERTY_PLOTS: PropertyPlotDef[] = [
+  {
+    id: 0,
+    name: 'Lot 1 · Ampang Hilir Estate',
+    district: 'Starter Custom Land',
+    x: 330,
+    z: -30,
+    doorX: 330,
+    doorZ: -9,
+    price: 0,
+    defaultOwned: true,
+    halfW: 20,
+    halfD: 18.5,
+    gateZ: 17.6,
+    gateHalfW: 4.8,
+  },
+  {
+    id: 1,
+    name: 'Lot 2 · Ampang North Ridge',
+    district: 'Buyable Residential Land',
+    x: 390,
+    z: -90,
+    doorX: 390,
+    doorZ: -69,
+    price: 350000,
+    defaultOwned: false,
+    halfW: 20,
+    halfD: 18.5,
+    gateZ: 17.6,
+    gateHalfW: 4.8,
+  },
+  {
+    id: 2,
+    name: 'Lot 3 · Padang Park View',
+    district: 'Buyable Corner Land',
+    x: 390,
+    z: 30,
+    doorX: 390,
+    doorZ: 51,
+    price: 500000,
+    defaultOwned: false,
+    halfW: 20,
+    halfD: 18.5,
+    gateZ: 17.6,
+    gateHalfW: 4.8,
+  },
+  {
+    id: 3,
+    name: 'Lot 4 · Ulu Kelang Crest',
+    district: 'Buyable Flagship Estate',
+    x: 450,
+    z: -30,
+    doorX: 450,
+    doorZ: -9,
+    price: 750000,
+    defaultOwned: false,
+    halfW: 20,
+    halfD: 18.5,
+    gateZ: 17.6,
+    gateHalfW: 4.8,
+  },
+];
+
 export function getPropertySpec(type: PropertyType): PropertySpec | null {
   if (type === 'empty') return null;
   return PROPERTY_CATALOG.find((p) => p.id === type) ?? null;
@@ -98,4 +179,8 @@ export function getPropertySpec(type: PropertyType): PropertySpec | null {
 
 export function getPropertyByInteriorId(id: InteriorId): PropertySpec | null {
   return PROPERTY_CATALOG.find((p) => p.interiorId === id) ?? null;
+}
+
+export function getPlotDef(plotId: number): PropertyPlotDef {
+  return PROPERTY_PLOTS[Math.max(0, Math.min(PROPERTY_PLOTS.length - 1, plotId))];
 }

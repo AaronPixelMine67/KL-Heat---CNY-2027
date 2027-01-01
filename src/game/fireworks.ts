@@ -4,6 +4,18 @@ import type { SoundEngine } from './audio';
 
 type BurstPattern = 'peony' | 'chrysanthemum' | 'willow' | 'ring' | 'double';
 
+export interface FireworkSite {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  launchY: number;
+  burstMinY: number;
+  burstMaxY: number;
+  spread: number;
+  isHero?: boolean;
+}
+
 interface FireworkRocket {
   active: boolean;
   x: number;
@@ -14,7 +26,7 @@ interface FireworkRocket {
   vz: number;
   targetY: number;
   trailTimer: number;
-  siteIdx: 0 | 1; // 0 = Petronas Twin Towers, 1 = Merdeka 118
+  flashIdx: 0 | 1 | 2; // 0 = Petronas, 1 = Merdeka 118, 2 = Nearest mall flash light
   pattern: BurstPattern;
   colorA: THREE.Color;
   colorB: THREE.Color;
@@ -85,9 +97,12 @@ export class CNYFireworksShow {
   private readonly sparkTex: THREE.CanvasTexture;
 
   private readonly rockets: FireworkRocket[] = [];
-  private readonly flashes: [FlashState, FlashState];
+  private readonly flashes: [FlashState, FlashState, FlashState];
+  private mallSites: FireworkSite[] = [];
+  private mallRoundRobin = 0;
 
   private launchTimer = 0.35;
+  private mallLaunchTimer = 0.2;
   private finaleTimer = 0;
   private activeBurstCount = 0;
   private time = 0;
@@ -97,7 +112,7 @@ export class CNYFireworksShow {
   private readonly tmpGold = new THREE.Color(0xffe066);
 
   constructor(isSoftwareGl: boolean) {
-    this.maxParticles = isSoftwareGl ? 960 : 2800;
+    this.maxParticles = isSoftwareGl ? 920 : 1650;
 
     this.positions = new Float32Array(this.maxParticles * 3);
     this.colors = new Float32Array(this.maxParticles * 3);
@@ -145,7 +160,7 @@ export class CNYFireworksShow {
     this.points.frustumCulled = false;
     this.group.add(this.points);
 
-    // Two reusable dynamic flash lights for Petronas Twin Towers & Merdeka 118 crowns
+    // Three reusable dynamic flash lights: Petronas Twin Towers, Merdeka 118 & nearest active mall rooftop
     const petronasLight = new THREE.PointLight(0xffd54f, 0, 260, 0.7);
     petronasLight.position.set(PETRONAS_POS.x, 165, PETRONAS_POS.z + 18);
     petronasLight.visible = false;
@@ -156,12 +171,18 @@ export class CNYFireworksShow {
     merdekaLight.visible = false;
     this.group.add(merdekaLight);
 
+    const mallLight = new THREE.PointLight(0xffb300, 0, 220, 0.75);
+    mallLight.position.set(0, 95, 0);
+    mallLight.visible = false;
+    this.group.add(mallLight);
+
     this.flashes = [
       { light: petronasLight, intensity: 0 },
       { light: merdekaLight, intensity: 0 },
+      { light: mallLight, intensity: 0 },
     ];
 
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 28; i++) {
       this.rockets.push({
         active: false,
         x: 0,
@@ -172,7 +193,7 @@ export class CNYFireworksShow {
         vz: 0,
         targetY: 160,
         trailTimer: 0,
-        siteIdx: i % 2 === 0 ? 0 : 1,
+        flashIdx: i % 2 === 0 ? 0 : 1,
         pattern: 'peony',
         colorA: new THREE.Color(0xff2a3c),
         colorB: new THREE.Color(0xffd54f),
@@ -181,6 +202,11 @@ export class CNYFireworksShow {
     }
 
     this.group.visible = false;
+  }
+
+  public setMallSites(sites: FireworkSite[]): void {
+    this.mallSites = sites;
+    this.mallRoundRobin = 0;
   }
 
   private spawnParticle(
@@ -246,7 +272,7 @@ export class CNYFireworksShow {
 
     const patterns: BurstPattern[] = ['peony', 'chrysanthemum', 'willow', 'ring', 'double'];
     rocket.pattern = isFinale && Math.random() < 0.45 ? 'double' : patterns[Math.floor(Math.random() * patterns.length)];
-    rocket.siteIdx = siteIdx;
+    rocket.flashIdx = siteIdx;
     rocket.heavy = isFinale || Math.random() < 0.32;
 
     if (siteIdx === 0) {
@@ -277,6 +303,55 @@ export class CNYFireworksShow {
     }
   }
 
+  private launchMallRocket(
+    site: FireworkSite,
+    camPos: THREE.Vector3,
+    sound: SoundEngine,
+    allowAudio: boolean,
+    isFinale: boolean,
+  ): void {
+    const rocket = this.rockets.find((r) => !r.active);
+    if (!rocket) return;
+
+    const palette = CNY_PALETTES[Math.floor(Math.random() * CNY_PALETTES.length)];
+    rocket.colorA.setHex(palette[0]);
+    rocket.colorB.setHex(palette[1]);
+
+    const patterns: BurstPattern[] = ['peony', 'chrysanthemum', 'willow', 'ring', 'double'];
+    rocket.pattern = isFinale && Math.random() < 0.4 ? 'double' : patterns[Math.floor(Math.random() * patterns.length)];
+    rocket.flashIdx = 2;
+    rocket.heavy = isFinale || Math.random() < 0.28;
+
+    rocket.x = site.x + (Math.random() - 0.5) * site.spread;
+    rocket.z = site.z + (Math.random() - 0.5) * site.spread;
+    rocket.y = site.launchY;
+    rocket.targetY = site.burstMinY + Math.random() * (site.burstMaxY - site.burstMinY);
+
+    const flightTime = 0.85 + Math.random() * 0.4;
+    rocket.vx = (Math.random() - 0.5) * 6;
+    rocket.vz = (Math.random() - 0.5) * 6;
+    rocket.vy = (rocket.targetY - rocket.y) / flightTime + 7.5;
+    rocket.trailTimer = 0;
+    rocket.active = true;
+
+    if (allowAudio) {
+      const gain = this.getAudioGain(rocket.x, rocket.y + 28, rocket.z, camPos);
+      if (gain > 0.2) {
+        sound.playFireworkLaunch(gain * 0.72);
+      }
+    }
+  }
+
+  private getSortedMallSites(camPos: THREE.Vector3): Array<{ site: FireworkSite; dist: number }> {
+    const out: Array<{ site: FireworkSite; dist: number }> = [];
+    for (let i = 0; i < this.mallSites.length; i++) {
+      const s = this.mallSites[i];
+      out.push({ site: s, dist: Math.hypot(s.x - camPos.x, s.z - camPos.z) });
+    }
+    out.sort((a, b) => a.dist - b.dist);
+    return out;
+  }
+
   private detonateRocket(
     r: FireworkRocket,
     camPos: THREE.Vector3,
@@ -286,13 +361,13 @@ export class CNYFireworksShow {
     r.active = false;
     this.activeBurstCount++;
 
-    const countBase = this.maxParticles < 1500 ? 78 : 155;
-    const count = r.heavy ? Math.round(countBase * 1.25) : countBase;
+    const countBase = this.maxParticles < 1200 ? 48 : 82;
+    const count = r.heavy ? Math.round(countBase * 1.2) : countBase;
     const cA = r.colorA;
     const cB = r.colorB;
 
-    // Brief sky flash lighting up the tower spires
-    const flash = this.flashes[r.siteIdx];
+    // Brief sky flash lighting up the tower spires or mall rooftop crown
+    const flash = this.flashes[r.flashIdx];
     flash.light.position.set(r.x, r.y, r.z);
     flash.light.color.copy(cA).lerp(cB, 0.35);
     flash.intensity = r.heavy ? 5.2 : 3.6;
@@ -409,7 +484,13 @@ export class CNYFireworksShow {
   public triggerSalvo(camPos: THREE.Vector3, sound: SoundEngine, allowAudio: boolean): void {
     this.launchRocket(0, camPos, sound, allowAudio, true);
     this.launchRocket(1, camPos, sound, allowAudio, true);
-    this.finaleTimer = 4.5;
+    // Synchronized rooftop firework salvo across the closest shopping malls!
+    const sortedMalls = this.getSortedMallSites(camPos);
+    const burstCount = Math.min(6, sortedMalls.length);
+    for (let i = 0; i < burstCount; i++) {
+      this.launchMallRocket(sortedMalls[i].site, camPos, sound, allowAudio, true);
+    }
+    this.finaleTimer = 6.0;
   }
 
   public update(
@@ -421,14 +502,15 @@ export class CNYFireworksShow {
     sound: SoundEngine,
     allowAudio: boolean,
   ): boolean {
-    const isNightWindow = timeHour >= 21.0 || timeHour < 4.5;
+    const isNightWindow = timeHour >= 18.0 || timeHour < 5.0;
     const isMidnightFinale = timeHour >= 23.4 || timeHour < 0.6;
-    const shouldLaunch = enabled && isNightWindow && !indoorOrUnderground;
+    const shouldLaunch = enabled && (isNightWindow || this.finaleTimer > 0) && !indoorOrUnderground;
 
     if (indoorOrUnderground || !enabled) {
       this.group.visible = false;
       this.flashes[0].light.visible = false;
       this.flashes[1].light.visible = false;
+      this.flashes[2].light.visible = false;
       return false;
     }
 
@@ -441,17 +523,41 @@ export class CNYFireworksShow {
 
     // Schedule alternating / synchronized volleys over Petronas Twin Towers and Merdeka 118
     if (shouldLaunch) {
+      const finale = isMidnightFinale || this.finaleTimer > 0;
       this.launchTimer -= dt;
       if (this.launchTimer <= 0) {
-        const finale = isMidnightFinale || this.finaleTimer > 0;
         const volley = finale ? 2 : Math.random() < 0.35 ? 2 : 1;
         for (let v = 0; v < volley; v++) {
           const siteIdx: 0 | 1 = volley === 2 ? (v === 0 ? 0 : 1) : Math.random() < 0.5 ? 0 : 1;
           this.launchRocket(siteIdx, camPos, sound, allowAudio, finale);
         }
         this.launchTimer = finale
-          ? 0.45 + Math.random() * 0.45
-          : 0.95 + Math.random() * 1.15;
+          ? 0.5 + Math.random() * 0.45
+          : 1.05 + Math.random() * 1.15;
+      }
+
+      // Dedicated Mall Rooftop Firework Event — rotates continuously across every KL mall (prioritizing nearest malls!)
+      if (this.mallSites.length > 0) {
+        this.mallLaunchTimer -= dt;
+        if (this.mallLaunchTimer <= 0) {
+          const sorted = this.getSortedMallSites(camPos);
+          const nearPool = sorted.filter((e) => e.dist < 420);
+          const activePool = nearPool.length > 0 ? nearPool.slice(0, 6) : sorted.slice(0, 4);
+          const mallShots = finale ? Math.min(3, activePool.length) : 1;
+          for (let s = 0; s < mallShots; s++) {
+            const pick = activePool[(this.mallRoundRobin + s) % activePool.length].site;
+            this.launchMallRocket(pick, camPos, sound, allowAudio, finale);
+          }
+          // Periodically fire from outer/distant malls so the whole KL skyline sparkles!
+          if (sorted.length > activePool.length && Math.random() < 0.45) {
+            const farIdx = activePool.length + (this.mallRoundRobin % (sorted.length - activePool.length));
+            this.launchMallRocket(sorted[farIdx].site, camPos, sound, false, finale);
+          }
+          this.mallRoundRobin = (this.mallRoundRobin + mallShots) % Math.max(1, this.mallSites.length);
+          this.mallLaunchTimer = finale
+            ? 0.65 + Math.random() * 0.45
+            : 1.2 + Math.random() * 0.9;
+        }
       }
     }
 
@@ -486,8 +592,8 @@ export class CNYFireworksShow {
       }
     }
 
-    // Decay crown flash lights
-    for (let i = 0; i < 2; i++) {
+    // Decay crown flash lights (Petronas, Merdeka 118 & active mall rooftop)
+    for (let i = 0; i < this.flashes.length; i++) {
       const f = this.flashes[i];
       if (f.intensity > 0.05) {
         f.intensity = Math.max(0, f.intensity - dt * 6.5);

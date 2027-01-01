@@ -10,6 +10,8 @@ export type VehicleType =
   | 'grab'
   | 'police'
   | 'bus'
+  | 'coach'
+  | 'semi'
   | 'escalade'
   | 'hellcat'
   | 'tacoma'
@@ -268,12 +270,26 @@ export interface HudSnapshot {
   showroomState: DealershipUiState | null;
   customProperty: PropertyType;
   propertyMenuOpen: boolean;
+  propertyPlots: PropertyPlotState[];
+  activePlotId: number;
   raceState: RaceState | null;
   activeParkingMall: string | null;
   activeShop: ActiveShopState | null;
   shopMenuOpen: boolean;
   ownedShopItems: Record<string, number>;
   nyeEvent: NyeEventHudState | null;
+}
+
+export interface PropertyPlotState {
+  id: number;
+  name: string;
+  district: string;
+  x: number;
+  z: number;
+  price: number;
+  owned: boolean;
+  builtType: PropertyType;
+  gateOpen: boolean;
 }
 
 export interface NyeEventHudState {

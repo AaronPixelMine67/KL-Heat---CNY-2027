@@ -71,33 +71,31 @@ export function GameHud({
         <div className="flex flex-col items-start gap-2 pointer-events-auto">
           {!hud.birdsEye && !hud.insideInterior && !hud.transitRide && hud.nyeEvent && (
             <div
-              className="flex items-center gap-2 px-3 py-1.5 border border-amber-400/50 text-white"
-              style={{ backgroundColor: 'rgba(15, 11, 24, 0.88)' }}
+              className="flex items-center gap-2 px-3 py-1.5 border border-amber-400/60 text-white"
+              style={{ backgroundColor: 'rgba(69, 10, 10, 0.9)' }}
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
               <div className="flex flex-col leading-tight">
                 <span className="text-[10px] font-bold tracking-wider uppercase text-amber-300">
-                  {hud.nyeEvent.isMidnight ? 'WELCOME TO 2027!' : hud.nyeEvent.active ? 'KL Field NYE Live' : 'NYE 2027 Event'}
+                  {hud.nyeEvent.isMidnight ? '恭喜发财 · 新年快乐!' : 'CNY 2027 Festival'}
                 </span>
-                <span className="text-[11px] font-mono-num text-slate-200">
-                  {hud.nyeEvent.active
-                    ? `${hud.nyeEvent.clockText} · ${hud.nyeEvent.singerName}`
-                    : 'KL Football Field · 7PM–2AM'}
+                <span className="text-[11px] text-amber-100/90">
+                  KL Football Field · Lion Dance &amp; Bazaar
                 </span>
               </div>
               <button
                 type="button"
                 onClick={onJumpToNyeCountdown}
-                className="px-2 py-1 bg-indigo-500/90 hover:bg-indigo-400 text-white text-[10px] font-bold uppercase tracking-wide cursor-pointer whitespace-nowrap"
+                className="px-2 py-1 bg-red-600/95 hover:bg-red-500 text-amber-100 text-[10px] font-bold uppercase tracking-wide cursor-pointer whitespace-nowrap"
               >
-                Go 11:51PM
+                Visit Field
               </button>
               <button
                 type="button"
                 onClick={onTriggerNyeMidnight}
                 className="px-2 py-1 bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10px] font-bold uppercase tracking-wide cursor-pointer whitespace-nowrap"
               >
-                12AM 2027
+                CNY Fireworks
               </button>
             </div>
           )}

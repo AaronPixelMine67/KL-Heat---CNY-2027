@@ -17,6 +17,7 @@ interface YouTubeMusicPlayerProps {
   active: boolean; // starts playing once player enters game
   muted: boolean;
   onToggleMute: () => void;
+  onPlayingChange?: (playing: boolean) => void;
   inVehicle?: boolean;
   vehicleName?: string | null;
 }
@@ -35,6 +36,7 @@ const PLAYLIST = [
   { id: 'G9eD9l90VXM', label: 'CNY Track 11', freq: '104.5' },
   { id: 'Fxqv9xdLMG4', label: 'CNY Track 12', freq: '106.1' },
   { id: '8cuOdyHO43o', label: 'CNY Track 13', freq: '107.9' },
+  { id: 'qUQN8N-KA0s', label: 'CNY Track 14', freq: '108.5' },
 ];
 
 declare global {
@@ -75,6 +77,7 @@ export function YouTubeMusicPlayer({
   active,
   muted,
   onToggleMute,
+  onPlayingChange,
   inVehicle = false,
   vehicleName = null,
 }: YouTubeMusicPlayerProps) {
@@ -101,6 +104,13 @@ export function YouTubeMusicPlayer({
       muted,
     });
   }, [trackIdx, playing, muted, inVehicle, vehicleName]);
+
+  useEffect(() => {
+    onPlayingChange?.(playing);
+    return () => {
+      onPlayingChange?.(false);
+    };
+  }, [playing, onPlayingChange]);
 
   // Load official YouTube IFrame API once and create player
   useEffect(() => {
@@ -141,7 +151,7 @@ export function YouTubeMusicPlayer({
             const PLAYING = window.YT?.PlayerState?.PLAYING ?? 1;
             const PAUSED = window.YT?.PlayerState?.PAUSED ?? 2;
             if (e.data === PLAYING) setPlaying(true);
-            else if (e.data === PAUSED) setPlaying(false);
+            else if (e.data === PAUSED || e.data === -1 || e.data === 5) setPlaying(false);
             else if (e.data === ENDED) {
               const next = (trackIdxRef.current + 1) % PLAYLIST.length;
               setTrackIdx(next);

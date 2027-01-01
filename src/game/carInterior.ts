@@ -19,7 +19,7 @@ export interface CarRadioScreenState {
 let currentRadioState: CarRadioScreenState = {
   trackLabel: 'CNY Track 1',
   trackIdx: 0,
-  totalTracks: 13,
+  totalTracks: 14,
   freq: '88.1',
   playing: false,
   muted: false,

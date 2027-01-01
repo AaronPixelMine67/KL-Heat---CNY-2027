@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import {
+  CHINESE_KAMPUNG_BOUNDS,
   ENTERABLE_PORTALS,
   EXCHANGE_106_POS,
   HIGHWAY_SEGMENTS,
@@ -200,6 +201,37 @@ export function RadarMinimap({
           ctx.fillRect(-OUTBOUND_ROAD_END * scale, -ROAD_WIDTH * 0.5 * scale, (OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale, ROAD_WIDTH * scale);
           ctx.fillRect(-ROAD_WIDTH * 0.5 * scale, RING_ROAD_COORD * scale, ROAD_WIDTH * scale, (OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale);
           ctx.fillRect((-300 - ROAD_WIDTH * 0.5) * scale, -OUTBOUND_ROAD_END * scale, ROAD_WIDTH * scale, (OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale);
+
+          // Chinese Kampung (CNY Edition) village footprint drawn over split roads
+          ctx.fillStyle = 'rgba(153, 27, 27, 0.88)';
+          ctx.fillRect(
+            CHINESE_KAMPUNG_BOUNDS.minX * scale,
+            CHINESE_KAMPUNG_BOUNDS.minZ * scale,
+            (CHINESE_KAMPUNG_BOUNDS.maxX - CHINESE_KAMPUNG_BOUNDS.minX) * scale,
+            (CHINESE_KAMPUNG_BOUNDS.maxZ - CHINESE_KAMPUNG_BOUNDS.minZ) * scale,
+          );
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 1.0;
+          ctx.strokeRect(
+            CHINESE_KAMPUNG_BOUNDS.minX * scale,
+            CHINESE_KAMPUNG_BOUNDS.minZ * scale,
+            (CHINESE_KAMPUNG_BOUNDS.maxX - CHINESE_KAMPUNG_BOUNDS.minX) * scale,
+            (CHINESE_KAMPUNG_BOUNDS.maxZ - CHINESE_KAMPUNG_BOUNDS.minZ) * scale,
+          );
+          // Narrow village cross lanes
+          ctx.fillStyle = '#383b40';
+          ctx.fillRect(
+            CHINESE_KAMPUNG_BOUNDS.minX * scale,
+            (120 - 3.4) * scale,
+            (CHINESE_KAMPUNG_BOUNDS.maxX - CHINESE_KAMPUNG_BOUNDS.minX) * scale,
+            6.8 * scale,
+          );
+          ctx.fillRect(
+            (480 - 2.8) * scale,
+            CHINESE_KAMPUNG_BOUNDS.minZ * scale,
+            5.6 * scale,
+            (CHINESE_KAMPUNG_BOUNDS.maxZ - CHINESE_KAMPUNG_BOUNDS.minZ) * scale,
+          );
 
           // Warm amber streetlamp pools along central boulevard & cross avenues (lightweight, culled)
           const drawLampDot = (lx: number, lz: number) => {

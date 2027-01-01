@@ -13,6 +13,8 @@ import {
   ROAD_WIDTH,
   WORLD_HALF_SIZE,
 } from './cityLayout';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeStaticCitySubtree } from './cityOptimizer';
 
 export interface KlLandmarksHandle {
   group: THREE.Group;
@@ -517,6 +519,75 @@ export function buildKlRiverAndMasjidJamek(): KlLandmarksHandle {
     if (Math.abs(px % 60) < 10) continue;
     addPalmTree(group, px, 0.08, KL_RIVER_SOUTH_Z - KL_RIVER_SOUTH_HALF_W - 2.6, 0.92);
     addPalmTree(group, px + 30, 0.08, KL_RIVER_SOUTH_Z + KL_RIVER_SOUTH_HALF_W + 2.6, 0.88);
+  }
+
+  // Batch meshes sharing animated materials (1 draw call per animated material)
+  const animatedMats = new Set<THREE.Material>([
+    waterMat,
+    waterMatCross,
+    mistMat,
+    upliftMat,
+    lampGlowMat,
+    riverGlowStripMat,
+    domeMat,
+    goldMat,
+  ]);
+
+  group.updateMatrixWorld(true);
+  const animBuckets = new Map<THREE.Material, { geoms: THREE.BufferGeometry[]; meshes: THREE.Mesh[] }>();
+  const skipSet = new Set<THREE.Object3D>();
+  group.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material) || !mesh.geometry) return;
+    if (!animatedMats.has(mesh.material)) return;
+    skipSet.add(mesh);
+    // Skip mistRing (single mesh)
+    if (mesh.material === mistMat) return;
+    const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+    g.applyMatrix4(mesh.matrixWorld);
+    // Normalize attributes so mergeGeometries never fails
+    const keep = new Set(['position', 'normal', 'uv']);
+    for (const k of Object.keys(g.attributes)) {
+      if (!keep.has(k)) g.deleteAttribute(k);
+    }
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    if (!g.getAttribute('uv')) {
+      const cnt = g.getAttribute('position').count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
+    }
+    let b = animBuckets.get(mesh.material);
+    if (!b) {
+      b = { geoms: [], meshes: [] };
+      animBuckets.set(mesh.material, b);
+    }
+    b.geoms.push(g);
+    b.meshes.push(mesh);
+  });
+
+  // Merge static opaque geometry (banks, promenades, bridges, Masjid Jamek walls/arches/palms/footbridges)
+  mergeStaticCitySubtree(group, {
+    skipObject: (obj) => skipSet.has(obj),
+    targetParent: group,
+  });
+
+  // Replace each animated material group with 1 merged mesh
+  for (const [mat, b] of animBuckets.entries()) {
+    if (b.geoms.length > 1) {
+      const merged = mergeGeometries(b.geoms, false);
+      for (const g of b.geoms) g.dispose();
+      if (merged) {
+        merged.computeBoundingSphere();
+        const m = new THREE.Mesh(merged, mat);
+        m.castShadow = false;
+        m.receiveShadow = false;
+        m.matrixAutoUpdate = false;
+        m.updateMatrix();
+        group.add(m);
+        for (const orig of b.meshes) orig.parent?.remove(orig);
+      }
+    } else {
+      for (const g of b.geoms) g.dispose();
+    }
   }
 
   const update = (t: number, nightFactor: number) => {

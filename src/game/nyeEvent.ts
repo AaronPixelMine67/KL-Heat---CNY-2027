@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { KL_FIELD_BOUNDS, KL_FOOTBALL_FIELD_POS } from './cityLayout';
 import type { SoundEngine } from './audio';
 import type { ActiveShopState, NyeEventHudState } from './types';
+import { mergeStaticCitySubtree } from './cityOptimizer';
 
 export interface NyeStallDef {
   id: string;
@@ -21,173 +22,173 @@ const STAGE_X = CX;
 const STAGE_Z = CZ + 16.5; // 46.5 (south end facing north toward crowd & player's house!)
 
 export const NYE_STALLS: NyeStallDef[] = [
-  // North roadside Food & Drink row (facing z=0 road opposite player's property!)
+  // North roadside CNY Food & Feast row (facing z=0 road opposite player's property!)
   {
-    id: 'nye_satay',
-    name: 'Satay Kajang NYE',
+    id: 'cny_bakkwa',
+    name: 'Bak Kwa & Jerky Grill',
     category: 'food',
-    colorHex: 0x9a3412,
-    awningHex: 0xea580c,
+    colorHex: 0x991b1b,
+    awningHex: 0xdc2626,
     x: CX - 18.5,
     z: 8.6,
     yaw: Math.PI,
     shop: {
-      name: 'Satay Kajang NYE',
-      floorLabel: 'North Roadside · Booth A1',
+      name: 'Bak Kwa & Jerky Grill',
+      floorLabel: 'North Lantern Row · Booth A1',
       category: 'food',
-      mallName: 'KL Football Field Bazaar',
+      mallName: 'KL Football Field CNY Bazaar',
       items: [
-        { id: 'nye_satay_set', name: 'Charcoal Chicken Satay (10pc)', price: 18, colorHex: 0xea580c, effect: 'heal', effectValue: 45, effectLabel: '+45 HP', description: 'Smoky skewers with peanut kuah, ketupat & cucumber.' },
-        { id: 'nye_satay_beef', name: 'Prime Beef Satay Platter', price: 28, colorHex: 0x9a3412, effect: 'heal', effectValue: 75, effectLabel: '+75 HP', description: 'Countdown sharing platter grilled fresh over charcoal.' },
-        { id: 'nye_otak', name: 'Grilled Otak-Otak Bundle', price: 14, colorHex: 0xd97706, effect: 'heal', effectValue: 30, effectLabel: '+30 HP', description: 'Spicy fish paste wrapped in nipah leaf.' },
+        { id: 'cny_bakkwa_box', name: 'Charcoal Glazed Bak Kwa (500g)', price: 48, colorHex: 0xdc2626, effect: 'heal', effectValue: 55, effectLabel: '+55 HP', description: 'Sweet caramelized charcoal-grilled New Year jerky.' },
+        { id: 'cny_pineapple_tart', name: 'Golden Pineapple Tarts (Jar)', price: 28, colorHex: 0xf59e0b, effect: 'heal', effectValue: 40, effectLabel: '+40 HP', description: 'Buttery melt-in-your-mouth Ong Lai festive tarts.' },
+        { id: 'cny_peanut_brittle', name: 'Honey Peanut Candy Pack', price: 14, colorHex: 0xd97706, effect: 'heal', effectValue: 25, effectLabel: '+25 HP', description: 'Crunchy traditional CNY tea-time snack.' },
       ],
     },
   },
   {
-    id: 'nye_ramly',
-    name: 'Burger Ramly KL',
+    id: 'cny_yeesang',
+    name: 'Yee Sang & Reunion Bar',
     category: 'food',
     colorHex: 0xb91c1c,
-    awningHex: 0xfacc15,
+    awningHex: 0xf59e0b,
     x: CX - 9.8,
     z: 8.6,
     yaw: Math.PI,
     shop: {
-      name: 'Burger Ramly KL',
-      floorLabel: 'North Roadside · Booth A2',
+      name: 'Yee Sang & Reunion Bar',
+      floorLabel: 'North Lantern Row · Booth A2',
       category: 'food',
-      mallName: 'KL Football Field Bazaar',
+      mallName: 'KL Football Field CNY Bazaar',
       items: [
-        { id: 'nye_ramly_spec', name: 'Burger Ayam Special Cheese', price: 12, colorHex: 0xf59e0b, effect: 'heal', effectValue: 40, effectLabel: '+40 HP', description: 'Egg-wrapped patty, black pepper sauce & melted cheese.' },
-        { id: 'nye_ramly_dbl', name: 'Double Benjo Beef Tower', price: 18, colorHex: 0xb91c1c, effect: 'heal', effectValue: 65, effectLabel: '+65 HP', description: 'Hearty midnight street burger built for the countdown.' },
-        { id: 'nye_oblong', name: 'Oblong Lamb Grill', price: 16, colorHex: 0x7c2d12, effect: 'heal', effectValue: 50, effectLabel: '+50 HP', description: 'Sizzling lamb patty on toasted sesame bun.' },
+        { id: 'cny_yee_sang', name: 'Prosperity Yee Sang Toss Set', price: 68, colorHex: 0xf97316, effect: 'heal', effectValue: 85, effectLabel: '+85 HP', description: 'Lo Hei salmon & plum sauce platter for abundance!' },
+        { id: 'cny_wax_rice', name: 'Claypot Lap Mei Fan', price: 24, colorHex: 0x991b1b, effect: 'heal', effectValue: 55, effectLabel: '+55 HP', description: 'Fragrant waxed sausage reunion rice cooked over flame.' },
+        { id: 'cny_nian_gao', name: 'Steamed Nian Gao Cake', price: 18, colorHex: 0xb45309, effect: 'heal', effectValue: 35, effectLabel: '+35 HP', description: 'Sticky rice cake symbolizing a higher, better year.' },
       ],
     },
   },
   {
-    id: 'nye_tehtarik',
-    name: 'Teh Tarik & Boba',
+    id: 'cny_mandarin',
+    name: 'Mandarin & Kuih Kapit',
     category: 'food',
-    colorHex: 0x0f766e,
-    awningHex: 0x14b8a6,
+    colorHex: 0xc2410c,
+    awningHex: 0xfb923c,
     x: CX + 9.8,
     z: 8.6,
     yaw: Math.PI,
     shop: {
-      name: 'Teh Tarik & Boba',
-      floorLabel: 'North Roadside · Booth A3',
+      name: 'Mandarin & Kuih Kapit',
+      floorLabel: 'North Lantern Row · Booth A3',
       category: 'food',
-      mallName: 'KL Football Field Bazaar',
+      mallName: 'KL Football Field CNY Bazaar',
       items: [
-        { id: 'nye_teh_tarik', name: 'Frothy Teh Tarik Kaw', price: 6, colorHex: 0xb45309, effect: 'heal', effectValue: 22, effectLabel: '+22 HP', description: 'Pulled hot Malaysian milk tea with rich foam.' },
-        { id: 'nye_boba_gs', name: 'Gula Melaka Boba Milk', price: 14, colorHex: 0x0f766e, effect: 'heal', effectValue: 38, effectLabel: '+38 HP', description: 'Iced palm sugar pearls with fresh cream.' },
-        { id: 'nye_milo', name: 'Milo Dinosaur Jumbo', price: 11, colorHex: 0x15803d, effect: 'heal', effectValue: 32, effectLabel: '+32 HP', description: 'Extra heaped chocolate malt energy cup.' },
+        { id: 'cny_lokam_box', name: 'Sweet Lokam Mandarins (Box)', price: 32, colorHex: 0xf97316, effect: 'heal', effectValue: 45, effectLabel: '+45 HP', description: 'Bright auspicious oranges symbolizing gold & luck.' },
+        { id: 'cny_kuih_kapit', name: 'Crispy Kuih Kapit Tin', price: 22, colorHex: 0xd97706, effect: 'heal', effectValue: 35, effectLabel: '+35 HP', description: 'Charcoal-folded coconut love letters.' },
+        { id: 'cny_kuih_bangkit', name: 'Kuih Bangkit Cookies', price: 18, colorHex: 0xfef3c7, effect: 'heal', effectValue: 28, effectLabel: '+28 HP', description: 'Melt-in-mouth pandan & coconut tapioca cookies.' },
       ],
     },
   },
   {
-    id: 'nye_tako',
-    name: 'Kopi & Takoyaki',
+    id: 'cny_tea',
+    name: 'Teh Tarik & Longan Tea',
     category: 'food',
-    colorHex: 0x1e3a8a,
-    awningHex: 0x3b82f6,
+    colorHex: 0x7f1d1d,
+    awningHex: 0xfacc15,
     x: CX + 18.5,
     z: 8.6,
     yaw: Math.PI,
     shop: {
-      name: 'Kopi & Takoyaki',
-      floorLabel: 'North Roadside · Booth A4',
+      name: 'Teh Tarik & Longan Tea',
+      floorLabel: 'North Lantern Row · Booth A4',
       category: 'food',
-      mallName: 'KL Football Field Bazaar',
+      mallName: 'KL Football Field CNY Bazaar',
       items: [
-        { id: 'nye_tako_box', name: 'Cheese Takoyaki (6pc)', price: 15, colorHex: 0xf97316, effect: 'heal', effectValue: 40, effectLabel: '+40 HP', description: 'Hot octopus balls topped with bonito flakes & mayo.' },
-        { id: 'nye_matcha', name: 'Midnight Iced Latte', price: 14, colorHex: 0x1d4ed8, effect: 'heal', effectValue: 30, effectLabel: '+30 HP', description: 'Double espresso keeps you awake till 2:00 AM!' },
-        { id: 'nye_churros', name: 'Cinnamon Churros Cone', price: 12, colorHex: 0xd97706, effect: 'heal', effectValue: 28, effectLabel: '+28 HP', description: 'Crispy festive churros dipped in dark chocolate.' },
+        { id: 'cny_longan_tea', name: 'Red Date & Longan Tea', price: 12, colorHex: 0x991b1b, effect: 'heal', effectValue: 32, effectLabel: '+32 HP', description: 'Warm sweet herbal tea for prosperity & health.' },
+        { id: 'cny_teh_tarik', name: 'Frothy Teh Tarik Kaw', price: 8, colorHex: 0xb45309, effect: 'heal', effectValue: 24, effectLabel: '+24 HP', description: 'Classic Malaysian pulled milk tea served steaming hot.' },
+        { id: 'cny_chrys_soda', name: 'Chilled Chrysanthemum Cup', price: 9, colorHex: 0xfbbf24, effect: 'heal', effectValue: 26, effectLabel: '+26 HP', description: 'Refreshing golden floral drink for festival walks.' },
       ],
     },
   },
-  // West & East Boutique Walkways (facing inward toward pitch)
+  // West & East CNY Craft & Apparel Walkways (facing inward toward pitch)
   {
-    id: 'nye_streetwear',
-    name: 'KL Streetwear Co.',
+    id: 'cny_tanglung',
+    name: 'Tang Lung & Lanterns',
     category: 'fashion',
-    colorHex: 0x18181b,
+    colorHex: 0x991b1b,
     awningHex: 0xef4444,
     x: CX - 20.5,
     z: 19.5,
     yaw: Math.PI / 2,
     shop: {
-      name: 'KL Streetwear Co.',
-      floorLabel: 'West Boutique · Stall B1',
+      name: 'Tang Lung & Lanterns',
+      floorLabel: 'West Lantern Lane · Stall B1',
       category: 'fashion',
-      mallName: 'KL Football Field Bazaar',
+      mallName: 'KL Football Field CNY Bazaar',
       items: [
-        { id: 'nye_hoodie_27', name: 'NYE 2027 Varsity Hoodie', price: 129, colorHex: 0x18181b, effect: 'armor', effectValue: 60, effectLabel: '+60 Armor', description: 'Heavyweight fleece embroidered with KL 2027 crest.' },
-        { id: 'nye_cap_kl', name: 'Bukit Bintang Snapback', price: 48, colorHex: 0xef4444, effect: 'armor', effectValue: 25, effectLabel: '+25 Armor', description: 'Limited countdown drop cap.' },
-        { id: 'nye_tote', name: 'KL Skyline Canvas Tote', price: 32, colorHex: 0xf59e0b, effect: 'gift', effectValue: 1, effectLabel: 'Souvenir', description: 'Reusable festival tote with gold Petronas print.' },
+        { id: 'cny_silk_lantern', name: 'Imperial Silk Red Lantern', price: 38, colorHex: 0xdc2626, effect: 'gift', effectValue: 1, effectLabel: 'CNY Decor', description: 'Classic gold-tasseled festival lantern for your home.' },
+        { id: 'cny_pineapple_lamp', name: 'Ong Lai Pineapple Lamp', price: 45, colorHex: 0xf59e0b, effect: 'gift', effectValue: 1, effectLabel: 'Lucky Charm', description: 'Glowing golden lantern bringing good fortune.' },
+        { id: 'cny_dragon_wand', name: 'Golden Dragon Glow Wand', price: 24, colorHex: 0xfde047, effect: 'gift', effectValue: 1, effectLabel: 'Festival Gear', description: 'Wave it at the lion dance stage for blessings!' },
       ],
     },
   },
   {
-    id: 'nye_batik',
-    name: 'Baju & Batik Boutique',
+    id: 'cny_cheongsam',
+    name: 'Cheongsam & Tang Suit',
     category: 'fashion',
-    colorHex: 0x6d28d9,
-    awningHex: 0xa855f7,
+    colorHex: 0x7f1d1d,
+    awningHex: 0xd97706,
     x: CX - 20.5,
     z: 30.5,
     yaw: Math.PI / 2,
     shop: {
-      name: 'Baju & Batik Boutique',
-      floorLabel: 'West Boutique · Stall B2',
+      name: 'Cheongsam & Tang Suit',
+      floorLabel: 'West Lantern Lane · Stall B2',
       category: 'fashion',
-      mallName: 'KL Football Field Bazaar',
+      mallName: 'KL Football Field CNY Bazaar',
       items: [
-        { id: 'nye_batik_shirt', name: 'Modern Batik Slim Shirt', price: 145, colorHex: 0x6d28d9, effect: 'armor', effectValue: 55, effectLabel: '+55 Armor', description: 'Hand-stamped Malaysian motif evening shirt.' },
-        { id: 'nye_shawl', name: 'Songket Gold Shawl', price: 68, colorHex: 0xfbbf24, effect: 'gift', effectValue: 1, effectLabel: 'Fashion', description: 'Shimmering woven scarf for NYE photos.' },
-        { id: 'nye_jacket_gold', name: 'Royal Batik Bomber', price: 185, colorHex: 0x7e22ce, effect: 'armor', effectValue: 75, effectLabel: '+75 Armor', description: 'Statement embroidered festival jacket.' },
+        { id: 'cny_tang_suit', name: 'Crimson Silk Tang Suit', price: 168, colorHex: 0xb91c1c, effect: 'armor', effectValue: 65, effectLabel: '+65 Armor', description: 'Hand-embroidered auspicious cloud & knot jacket.' },
+        { id: 'cny_cheongsam_silk', name: 'Gold Brocade Cheongsam', price: 185, colorHex: 0xd97706, effect: 'armor', effectValue: 75, effectLabel: '+75 Armor', description: 'Tailored scarlet satin festive attire.' },
+        { id: 'cny_gold_shawl', name: 'Embroidered Gold Shawl', price: 68, colorHex: 0xfbbf24, effect: 'gift', effectValue: 1, effectLabel: 'Fashion', description: 'Festive woven scarf for reunion house visits.' },
       ],
     },
   },
   {
-    id: 'nye_neon',
-    name: 'Neon Party Gear',
+    id: 'cny_angpow',
+    name: 'Ang Pow & Fortune Shop',
     category: 'fashion',
-    colorHex: 0x0e7490,
-    awningHex: 0x06b6d4,
+    colorHex: 0xb91c1c,
+    awningHex: 0xfbbf24,
     x: CX + 20.5,
     z: 19.5,
     yaw: -Math.PI / 2,
     shop: {
-      name: 'Neon Party Gear',
-      floorLabel: 'East Boutique · Stall B3',
+      name: 'Ang Pow & Fortune Shop',
+      floorLabel: 'East Lantern Lane · Stall B3',
       category: 'fashion',
-      mallName: 'KL Football Field Bazaar',
+      mallName: 'KL Football Field CNY Bazaar',
       items: [
-        { id: 'nye_lightstick', name: '2027 LED Concert Lightstick', price: 24, colorHex: 0x22d3ee, effect: 'gift', effectValue: 1, effectLabel: 'Concert Gear', description: 'Color-changing baton to wave for Amira Zainal!' },
-        { id: 'nye_glasses_27', name: 'Shutter Shades "2027"', price: 18, colorHex: 0xf472b6, effect: 'gift', effectValue: 1, effectLabel: 'Party Gear', description: 'Iconic glowing New Year glasses.' },
-        { id: 'nye_sparkler', name: 'Golden Sparkler Pack', price: 20, colorHex: 0xfde047, effect: 'ammo', effectValue: 12, effectLabel: '+12 Ammo', description: 'Festive sparks & party flares pack.' },
+        { id: 'cny_ang_pow_set', name: 'Gold-Foil Ang Pow Pack (20)', price: 18, colorHex: 0xdc2626, effect: 'gift', effectValue: 1, effectLabel: 'Prosperity', description: 'Crisp red packets embossed with 恭喜发财.' },
+        { id: 'cny_jade_bangle', name: 'Lucky Green Jade Bracelet', price: 120, colorHex: 0x10b981, effect: 'armor', effectValue: 55, effectLabel: '+55 Armor', description: 'Smooth auspicious jade amulet for safe journeys.' },
+        { id: 'cny_coin_tassel', name: 'Five-Emperor Coin Charm', price: 28, colorHex: 0xf59e0b, effect: 'heal', effectValue: 40, effectLabel: '+40 HP', description: 'Traditional crimson knot & brass coin blessing.' },
       ],
     },
   },
   {
-    id: 'nye_sneaker',
-    name: 'Sneaker & Shades',
+    id: 'cny_liondecor',
+    name: 'Lion Head & CNY Decor',
     category: 'fashion',
-    colorHex: 0xbe123c,
-    awningHex: 0xf43f5e,
+    colorHex: 0x9a3412,
+    awningHex: 0xea580c,
     x: CX + 20.5,
     z: 30.5,
     yaw: -Math.PI / 2,
     shop: {
-      name: 'Sneaker & Shades',
-      floorLabel: 'East Boutique · Stall B4',
+      name: 'Lion Head & CNY Decor',
+      floorLabel: 'East Lantern Lane · Stall B4',
       category: 'fashion',
-      mallName: 'KL Football Field Bazaar',
+      mallName: 'KL Football Field CNY Bazaar',
       items: [
-        { id: 'nye_kicks', name: 'KL Midnight Runners', price: 220, colorHex: 0xf43f5e, effect: 'armor', effectValue: 80, effectLabel: '+80 Armor', description: 'Reflective sole limited edition street sneakers.' },
-        { id: 'nye_aviators', name: 'Chrome Mirror Shades', price: 65, colorHex: 0x38bdf8, effect: 'armor', effectValue: 30, effectLabel: '+30 Armor', description: 'Tinted festival aviators reflecting the fireworks.' },
-        { id: 'nye_wrist', name: '2027 VIP Wristband', price: 35, colorHex: 0xfbbf24, effect: 'heal', effectValue: 40, effectLabel: '+40 HP', description: 'All-access NYE countdown collector band.' },
+        { id: 'cny_lion_mask', name: 'Mini Lion Dance Headpiece', price: 75, colorHex: 0xef4444, effect: 'armor', effectValue: 45, effectLabel: '+45 Armor', description: 'Hand-painted miniature southern lion souvenir.' },
+        { id: 'cny_gold_ingot', name: 'Prosperity Yuan Bao Ingot', price: 58, colorHex: 0xfacc15, effect: 'gift', effectValue: 1, effectLabel: 'Fortune', description: 'Shimmering golden display piece for Huat luck.' },
+        { id: 'cny_firecracker', name: 'CNY Firecracker Bundle', price: 32, colorHex: 0xdc2626, effect: 'ammo', effectValue: 14, effectLabel: '+14 Ammo', description: 'Festive sparks & celebration popper pack.' },
       ],
     },
   },
@@ -266,18 +267,18 @@ function makeStallSignTex(name: string, accent: string, isFood: boolean): THREE.
   c.width = 256;
   c.height = 64;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#0f172a';
+  ctx.fillStyle = '#450a0a';
   ctx.fillRect(0, 0, 256, 64);
   ctx.fillStyle = accent;
   ctx.fillRect(0, 0, 256, 8);
   ctx.fillRect(0, 56, 256, 8);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 22px system-ui, sans-serif';
+  ctx.fillStyle = '#fef3c7';
+  ctx.font = 'bold 21px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(name.slice(0, 20), 128, 36);
+  ctx.fillText(name.slice(0, 22), 128, 35);
   ctx.fillStyle = '#fde047';
   ctx.font = 'bold 11px system-ui, sans-serif';
-  ctx.fillText(isFood ? 'FOOD · [E] BUY' : 'BOUTIQUE · [E] BUY', 128, 51);
+  ctx.fillText(isFood ? 'CNY FOOD · [E] BUY' : 'CNY BAZAAR · [E] BUY', 128, 50);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -290,20 +291,20 @@ function makeSkyTextTexture(): THREE.CanvasTexture {
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, 1024, 256);
 
-  // Festive firework glow halo behind text
+  // Warm crimson & gold CNY firework glow halo behind text
   const grad = ctx.createRadialGradient(512, 128, 20, 512, 128, 490);
-  grad.addColorStop(0, 'rgba(253, 224, 71, 0.55)');
-  grad.addColorStop(0.5, 'rgba(244, 63, 94, 0.25)');
+  grad.addColorStop(0, 'rgba(253, 224, 71, 0.58)');
+  grad.addColorStop(0.5, 'rgba(220, 38, 38, 0.32)');
   grad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 1024, 256);
 
-  // Sparkle dots spelling radiant starlight around letters
+  // Golden auspicious sparkles
   for (let i = 0; i < 80; i++) {
     const sx = 60 + Math.random() * 904;
     const sy = 34 + Math.random() * 188;
     const r = 1.5 + Math.random() * 3.5;
-    ctx.fillStyle = i % 3 === 0 ? '#fde047' : i % 3 === 1 ? '#38bdf8' : '#fb7185';
+    ctx.fillStyle = i % 3 === 0 ? '#fde047' : i % 3 === 1 ? '#ef4444' : '#fb923c';
     ctx.beginPath();
     ctx.arc(sx, sy, r, 0, Math.PI * 2);
     ctx.fill();
@@ -311,32 +312,37 @@ function makeSkyTextTexture(): THREE.CanvasTexture {
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '900 92px system-ui, sans-serif';
-  ctx.shadowColor = '#f59e0b';
+  ctx.font = '900 94px system-ui, sans-serif';
+  ctx.shadowColor = '#dc2626';
   ctx.shadowBlur = 28;
-  ctx.strokeStyle = '#fffbeb';
+  ctx.strokeStyle = '#fef08a';
   ctx.lineWidth = 4;
-  ctx.strokeText('Welcome to 2027', 512, 126);
+  ctx.strokeText('恭喜发财 · 新年快乐', 512, 118);
   ctx.fillStyle = '#fde047';
-  ctx.fillText('Welcome to 2027', 512, 126);
+  ctx.fillText('恭喜发财 · 新年快乐', 512, 118);
 
   ctx.shadowBlur = 12;
   ctx.font = 'bold 26px system-ui, sans-serif';
   ctx.fillStyle = '#fef3c7';
-  ctx.fillText('★  HAPPY NEW YEAR · KUALA LUMPUR  ★', 512, 206);
+  ctx.fillText('★  HAPPY CHINESE NEW YEAR 2027 · KUALA LUMPUR  ★', 512, 206);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
+const _nyeDummy = new THREE.Object3D();
+const _nyeArmDummy = new THREE.Object3D();
+const _nyeColor = new THREE.Color();
+
 interface CrowdActor {
-  group: THREE.Group;
-  leftArm: THREE.Mesh;
-  rightArm: THREE.Mesh;
-  stick?: THREE.Mesh;
-  baseX: number;
-  baseZ: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  leftArmX: number;
+  rightArmX: number;
+  stickIdx: number; // -1 if no lightstick
   phase: number;
   speed: number;
   mode: 'cheer' | 'stroll';
@@ -387,7 +393,12 @@ export class NyeCountdownEvent {
   private readonly djGroup: THREE.Group;
   private readonly spotBeams: THREE.Mesh[] = [];
   private readonly crowd: CrowdActor[] = [];
-  private readonly stallGroups: THREE.Group[] = [];
+  private readonly crowdTorsoInst: THREE.InstancedMesh;
+  private readonly crowdLegsInst: THREE.InstancedMesh;
+  private readonly crowdHeadInst: THREE.InstancedMesh;
+  private readonly crowdLeftArmInst: THREE.InstancedMesh;
+  private readonly crowdRightArmInst: THREE.InstancedMesh;
+  private readonly crowdStickInst: THREE.InstancedMesh;
   private readonly floodMats: THREE.MeshBasicMaterial[] = [];
   private readonly fairyMat: THREE.MeshBasicMaterial;
   private readonly skyTextMesh: THREE.Mesh;
@@ -414,11 +425,12 @@ export class NyeCountdownEvent {
   private fireworkTimer = 0;
   private prevHour = -1;
   private lastScreenDraw = -1;
+  private lastCrowdUpdate = -1;
 
-  public readonly singerName = 'AMIRA ZAINAL';
+  public readonly singerName = 'LION DANCE TROUPE';
 
   constructor(private readonly isSoftwareGl = false) {
-    this.group.name = 'kl_football_field_nye_2027';
+    this.group.name = 'kl_football_field_cny_2027';
 
     // 1. Lush KL Football Field Base (ALWAYS visible as a real city landmark opposite My Property Plot!)
     const padW = KL_FIELD_BOUNDS.maxX - KL_FIELD_BOUNDS.minX; // 48
@@ -502,74 +514,103 @@ export class NyeCountdownEvent {
       }
     }
 
-    // North Entrance Arch Banner (KL FOOTBALL FIELD · NYE 2027)
+    // North Entrance Paifang Arch Banner (KL FOOTBALL FIELD · CNY 2027 FESTIVAL)
     this.archTex = makeBannerTex(
-      'KL FOOTBALL FIELD',
-      'NYE 2027 COUNTDOWN · TILL 2:00 AM',
-      '#0f172a',
-      '#fbbf24',
-      '#f8fafc',
+      'KL FOOTBALL FIELD · 恭喜发财',
+      'CHINESE NEW YEAR 2027 FESTIVAL & BAZAAR',
+      '#7f1d1d',
+      '#fde047',
+      '#fffbeb',
     );
-    const archPillarMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.5 });
+    const archPillarMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45, metalness: 0.25 });
+    const archGoldMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25, metalness: 0.78 });
     for (const sx of [-6.4, 6.4]) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.85, 6.8, 0.85), archPillarMat);
-      col.position.set(CX + sx, 3.4, KL_FIELD_BOUNDS.minZ + 0.6);
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.9, 7.0, 0.9), archPillarMat);
+      col.position.set(CX + sx, 3.5, KL_FIELD_BOUNDS.minZ + 0.6);
       this.group.add(col);
+      const collar = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.45, 1.15), archGoldMat);
+      collar.position.set(CX + sx, 0.4, KL_FIELD_BOUNDS.minZ + 0.6);
+      this.group.add(collar);
     }
     const archSign = new THREE.Mesh(
-      new THREE.BoxGeometry(14.2, 2.6, 0.65),
+      new THREE.BoxGeometry(14.8, 2.7, 0.7),
       new THREE.MeshBasicMaterial({ map: this.archTex }),
     );
     archSign.position.set(CX, 6.4, KL_FIELD_BOUNDS.minZ + 0.6);
     this.group.add(archSign);
+    // Curved golden paifang roof eaves crowning the entrance arch
+    const archRoof = new THREE.Mesh(new THREE.BoxGeometry(17.2, 0.65, 2.1), archPillarMat);
+    archRoof.position.set(CX, 8.05, KL_FIELD_BOUNDS.minZ + 0.6);
+    this.group.add(archRoof);
+    const archCrest = new THREE.Mesh(new THREE.BoxGeometry(17.6, 0.28, 2.25), archGoldMat);
+    archCrest.position.set(CX, 8.45, KL_FIELD_BOUNDS.minZ + 0.6);
+    this.group.add(archCrest);
 
-    // 2. Event-Only Group (Concert Stage, Live Singer, Stalls, Crowd, Lights, Fairy Bulbs)
+    // 2. Festival Group (Lion Dance Stage, Stalls, Crowd, Lanterns, Fireworks)
     this.group.add(this.eventOnlyGroup);
 
-    // Warm overhead fairy string bulbs
-    this.fairyMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
-    const bulbGeo = new THREE.SphereGeometry(0.22, 6, 6);
+    // Hanging overhead red Chinese lanterns crisscrossing the festival square (1 InstancedMesh = 1 DC!)
+    this.fairyMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const lanternGeo = new THREE.SphereGeometry(0.38, 7, 6);
+    const lanternPts: Array<[number, number, number]> = [];
     for (let i = -3; i <= 3; i++) {
-      const b = new THREE.Mesh(bulbGeo, this.fairyMat);
-      b.position.set(CX + i * 5.2, 5.2, 12.2);
-      this.eventOnlyGroup.add(b);
+      lanternPts.push([CX + i * 5.2, 5.4, 12.2]);
+      lanternPts.push([CX + i * 5.0, 5.6, 20.0]);
+      lanternPts.push([CX + i * 5.0, 5.6, 30.0]);
     }
+    for (const sx of [-6.4, -3.2, 0, 3.2, 6.4]) {
+      lanternPts.push([CX + sx, 4.9, KL_FIELD_BOUNDS.minZ + 1.4]);
+    }
+    const festLanternInst = new THREE.InstancedMesh(lanternGeo, this.fairyMat, lanternPts.length);
+    for (let i = 0; i < lanternPts.length; i++) {
+      _nyeDummy.position.set(lanternPts[i][0], lanternPts[i][1], lanternPts[i][2]);
+      _nyeDummy.rotation.set(0, 0, 0);
+      _nyeDummy.scale.set(1.0, 0.85, 1.0);
+      _nyeDummy.updateMatrix();
+      festLanternInst.setMatrixAt(i, _nyeDummy.matrix);
+    }
+    festLanternInst.instanceMatrix.needsUpdate = true;
+    festLanternInst.computeBoundingSphere();
+    this.eventOnlyGroup.add(festLanternInst);
 
-    // Concert Stage (south end facing north toward crowd & player's house!)
+    // CNY Cultural Lion Dance Stage (south end facing north toward crowd!)
     const stage = new THREE.Group();
     stage.position.set(STAGE_X, 0, STAGE_Z);
     stage.rotation.y = Math.PI; // face -Z (North)
 
-    const deckMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45, metalness: 0.35 });
-    const trussMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.8 });
-    const neonTrimMat = new THREE.MeshBasicMaterial({ color: 0xec4899 });
+    const deckMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.45, metalness: 0.25 });
+    const trussMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.38, metalness: 0.35 });
+    const goldTrimMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
     const deck = new THREE.Mesh(new THREE.BoxGeometry(20, 1.55, 8.2), deckMat);
     deck.position.y = 0.78;
     stage.add(deck);
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(20.2, 0.22, 0.35), neonTrimMat);
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(20.4, 0.28, 0.42), goldTrimMat);
     lip.position.set(0, 1.5, 4.15);
     stage.add(lip);
 
-    // Steel truss towers & canopy roof
+    // Crimson pillars & golden-trimmed temple canopy roof
     for (const sx of [-9.4, 9.4]) {
       for (const sz of [-3.6, 3.6]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.55, 9.6, 0.55), trussMat);
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.65, 9.6, 0.65), trussMat);
         leg.position.set(sx, 5.6, sz);
         stage.add(leg);
       }
-      // Line-array speakers flanking stage
+      // Flanking wooden festival drum speakers
       const spk = new THREE.Mesh(
         new THREE.BoxGeometry(1.7, 4.2, 1.6),
-        new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.6 }),
+        new THREE.MeshStandardMaterial({ color: 0x450a0a, roughness: 0.6 }),
       );
       spk.position.set(sx * 0.86, 4.2, 2.8);
       stage.add(spk);
     }
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(20.6, 0.9, 8.8), deckMat);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(21.6, 0.95, 9.2), deckMat);
     roof.position.set(0, 10.6, 0);
     stage.add(roof);
+    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(22.2, 0.32, 9.6), goldTrimMat);
+    roofTrim.position.set(0, 11.15, 0);
+    stage.add(roofTrim);
 
-    // Live animated LED backdrop canvas
+    // Live animated CNY LED backdrop canvas
     this.stageScreenCanvas = document.createElement('canvas');
     this.stageScreenCanvas.width = 512;
     this.stageScreenCanvas.height = 256;
@@ -583,9 +624,9 @@ export class NyeCountdownEvent {
     screen.position.set(0, 5.65, -2.85);
     stage.add(screen);
 
-    // Sweeping translucent concert spotlight cones
+    // Sweeping warm crimson & gold CNY festival spotlight cones
     const beamGeo = new THREE.ConeGeometry(3.4, 20, 12, 1, true);
-    const beamColors = [0x38bdf8, 0xf472b6, 0xfde047, 0xa855f7];
+    const beamColors = [0xef4444, 0xfbbf24, 0xf97316, 0xfde047];
     for (let i = 0; i < 4; i++) {
       const bm = new THREE.Mesh(
         beamGeo,
@@ -604,98 +645,95 @@ export class NyeCountdownEvent {
       this.spotBeams.push(bm);
     }
 
-    // Invited Singer ("Amira Zainal") + Guitarist + DJ on stage
-    const makePerformer = (shirt: number, pants: number, skin = 0xe8be9e) => {
+    // Two dancing Southern Lion Dance troupes + Festival Big Drum Player!
+    const makeLion = (primary: number, trim: number) => {
       const g = new THREE.Group();
-      const body = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.34, 0.85, 10),
-        new THREE.MeshStandardMaterial({ color: shirt, roughness: 0.55 }),
-      );
-      body.position.y = 1.25;
+      const headMat = new THREE.MeshStandardMaterial({ color: primary, roughness: 0.42, metalness: 0.18 });
+      const goldMat = new THREE.MeshStandardMaterial({ color: trim, roughness: 0.25, metalness: 0.75 });
+      const whiteMat = new THREE.MeshStandardMaterial({ color: 0xfefce8, roughness: 0.75 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.85, 2.0), headMat);
+      body.position.set(0, 1.05, -0.45);
       g.add(body);
-      const legs = new THREE.Mesh(
-        new THREE.BoxGeometry(0.42, 0.82, 0.24),
-        new THREE.MeshStandardMaterial({ color: pants, roughness: 0.8 }),
-      );
-      legs.position.y = 0.42;
-      g.add(legs);
-      const head = new THREE.Mesh(
-        new THREE.SphereGeometry(0.24, 12, 10),
-        new THREE.MeshStandardMaterial({ color: skin, roughness: 0.6 }),
-      );
-      head.position.y = 1.9;
+      const cape = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.24, 2.05), goldMat);
+      cape.position.set(0, 1.48, -0.45);
+      g.add(cape);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.0, 1.15), headMat);
+      head.position.set(0, 1.55, 0.82);
       g.add(head);
-      const hair = new THREE.Mesh(
-        new THREE.SphereGeometry(0.26, 10, 8),
-        new THREE.MeshStandardMaterial({ color: 0x1e1b18, roughness: 0.85 }),
-      );
-      hair.position.set(0, 1.96, -0.05);
-      g.add(hair);
-      const armGeo = new THREE.BoxGeometry(0.14, 0.62, 0.14);
-      const armMat = new THREE.MeshStandardMaterial({ color: shirt, roughness: 0.55 });
-      const armL = new THREE.Mesh(armGeo, armMat);
-      armL.position.set(-0.38, 1.4, 0);
-      g.add(armL);
-      const armR = new THREE.Mesh(armGeo, armMat);
-      armR.position.set(0.38, 1.4, 0);
+      const mane = new THREE.Mesh(new THREE.BoxGeometry(1.38, 1.12, 0.35), whiteMat);
+      mane.position.set(0, 1.56, 0.38);
+      g.add(mane);
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.55, 6), goldMat);
+      horn.position.set(0, 2.25, 0.9);
+      g.add(horn);
+      for (const lx of [-0.38, 0.38]) {
+        const legF = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.72, 0.32), goldMat);
+        legF.position.set(lx, 0.36, 0.25);
+        g.add(legF);
+        const legB = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.72, 0.32), goldMat);
+        legB.position.set(lx, 0.36, -1.1);
+        g.add(legB);
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), whiteMat);
+        eye.position.set(lx * 0.95, 1.72, 1.38);
+        g.add(eye);
+      }
+      const armR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), goldMat);
+      armR.position.set(0, 1.9, 0.9);
       g.add(armR);
-      return { g, armR, armL };
+      return { g, armR };
     };
 
-    const singer = makePerformer(0xf43f5e, 0x1e293b);
-    singer.g.position.set(0, 1.56, 1.7);
-    singer.g.scale.setScalar(1.22);
-    // Glowing stage mic in singer's right hand
-    const mic = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.035, 0.03, 0.34, 6),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.2 }),
-    );
-    mic.position.set(0, 0.34, 0.1);
-    mic.rotation.x = 0.7;
-    singer.armR.add(mic);
-    const micHead = new THREE.Mesh(
-      new THREE.SphereGeometry(0.065, 8, 8),
-      new THREE.MeshBasicMaterial({ color: 0xfde047 }),
-    );
-    micHead.position.set(0, 0.5, 0.18);
-    singer.armR.add(micHead);
-    stage.add(singer.g);
-    this.singerGroup = singer.g;
-    this.singerArmR = singer.armR;
+    const redLion = makeLion(0xdc2626, 0xfbbf24);
+    redLion.g.position.set(-2.4, 1.56, 1.2);
+    redLion.g.scale.setScalar(1.08);
+    stage.add(redLion.g);
+    this.singerGroup = redLion.g;
+    this.singerArmR = redLion.armR;
 
-    // Guitarist
-    const guitarist = makePerformer(0x0ea5e9, 0x0f172a);
-    guitarist.g.position.set(-4.2, 1.56, 0.5);
-    const guitar = new THREE.Mesh(
-      new THREE.BoxGeometry(0.35, 0.9, 0.1),
-      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.25, metalness: 0.4 }),
-    );
-    guitar.position.set(0, 1.15, 0.25);
-    guitar.rotation.z = 1.05;
-    guitarist.g.add(guitar);
-    stage.add(guitarist.g);
-    this.guitaristGroup = guitarist.g;
+    const goldLion = makeLion(0xf59e0b, 0xb91c1c);
+    goldLion.g.position.set(2.4, 1.56, 1.0);
+    goldLion.g.scale.setScalar(1.02);
+    stage.add(goldLion.g);
+    this.guitaristGroup = goldLion.g;
 
-    // DJ / Keyboardist
-    const dj = makePerformer(0xa855f7, 0x111827);
-    dj.g.position.set(4.3, 1.56, -0.1);
-    const deckTable = new THREE.Mesh(
-      new THREE.BoxGeometry(2.4, 1.05, 0.85),
-      new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.4 }),
+    // Festive Chinese Red Big Drum (Taiko / War Drum) & Drummer at center-rear!
+    const drummerGroup = new THREE.Group();
+    const drumStand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 1.02, 0.95, 12),
+      new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.45 }),
     );
-    deckTable.position.set(4.3, 2.08, 0.7);
-    stage.add(deckTable);
-    const djGlow = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.15, 0.9), neonTrimMat);
-    djGlow.position.set(4.3, 2.48, 0.7);
-    stage.add(djGlow);
-    stage.add(dj.g);
-    this.djGroup = dj.g;
+    drumStand.rotation.x = Math.PI / 2;
+    drumStand.position.set(0, 1.0, 0.4);
+    drummerGroup.add(drumStand);
+    const drumSkin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.84, 0.84, 0.98, 12),
+      new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.65 }),
+    );
+    drumSkin.rotation.x = Math.PI / 2;
+    drumSkin.position.set(0, 1.0, 0.42);
+    drummerGroup.add(drumSkin);
+    const dBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.34, 0.9, 8),
+      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.55 }),
+    );
+    dBody.position.set(0, 1.1, -0.5);
+    drummerGroup.add(dBody);
+    const dHead = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.6 }),
+    );
+    dHead.position.set(0, 1.78, -0.5);
+    drummerGroup.add(dHead);
+    drummerGroup.position.set(0, 1.56, -0.6);
+    stage.add(drummerGroup);
+    this.djGroup = drummerGroup;
 
     this.eventOnlyGroup.add(stage);
 
-    // 3. 8 Roadside Food & Boutique Bazaar Stalls (with actual buyable items!)
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.75 });
-    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.5 });
+    // 3. 8 Festive CNY Bazaar Food & Souvenir Stalls (with actual buyable items!)
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.72 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.5 });
+    const bulbGeo = new THREE.SphereGeometry(0.22, 6, 6);
     for (const s of NYE_STALLS) {
       const sg = new THREE.Group();
       sg.position.set(s.x, 0.1, s.z);
@@ -731,7 +769,7 @@ export class NyeCountdownEvent {
       // Signboard
       const signTex = makeStallSignTex(
         s.name,
-        s.category === 'food' ? '#f97316' : '#a855f7',
+        s.category === 'food' ? '#f59e0b' : '#ef4444',
         s.category === 'food',
       );
       this.stallTextures.push(signTex);
@@ -777,66 +815,35 @@ export class NyeCountdownEvent {
       }
 
       this.eventOnlyGroup.add(sg);
-      this.stallGroups.push(sg);
     }
 
-    // 4. Crowd of ~62 lightweight NPCs (40 cheering concertgoers + 22 strolling shoppers walking in & out!)
-    const shirtColors = [0xef4444, 0x3b82f6, 0x10b981, 0xf59e0b, 0xa855f7, 0xec4899, 0x14b8a6, 0xf8fafc, 0xf97316, 0x6366f1];
-    const pantsColors = [0x1e293b, 0x334155, 0x0f172a, 0x3f3f46];
-    const stickColors = [0x22d3ee, 0xf472b6, 0xfde047, 0x4ade80];
+    // 4. Crowd of 86 festive CNY visitors in red, gold, amber & emerald outfits (6 draw calls total!)
+    const shirtColors = [0xdc2626, 0xb91c1c, 0xf59e0b, 0xfbbf24, 0xef4444, 0xea580c, 0xfef3c7, 0x991b1b, 0x059669, 0xf97316];
+    const pantsColors = [0x1e293b, 0x450a0a, 0x292524, 0x3f3f46];
+    const stickColors = [0xef4444, 0xfbbf24, 0xf97316, 0xfde047];
     const torsoGeo = new THREE.BoxGeometry(0.46, 0.66, 0.28);
     const legGeo = new THREE.BoxGeometry(0.38, 0.66, 0.24);
     const headGeo = new THREE.SphereGeometry(0.19, 7, 7);
     const armGeo = new THREE.BoxGeometry(0.12, 0.52, 0.12);
     const stickGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.44, 5);
-    const headMat = new THREE.MeshStandardMaterial({ color: 0xe2b796, roughness: 0.72 });
 
-    const spawnActor = (x: number, z: number, mode: 'cheer' | 'stroll', idx: number) => {
-      const g = new THREE.Group();
-      const sMat = new THREE.MeshStandardMaterial({
-        color: shirtColors[idx % shirtColors.length],
-        roughness: 0.75,
-      });
-      const pMat = new THREE.MeshStandardMaterial({
-        color: pantsColors[idx % pantsColors.length],
-        roughness: 0.85,
-      });
-      const torso = new THREE.Mesh(torsoGeo, sMat);
-      torso.position.y = 1.02;
-      g.add(torso);
-      const legs = new THREE.Mesh(legGeo, pMat);
-      legs.position.y = 0.34;
-      g.add(legs);
-      const head = new THREE.Mesh(headGeo, headMat);
-      head.position.y = 1.54;
-      g.add(head);
-      const leftArm = new THREE.Mesh(armGeo, sMat);
-      leftArm.position.set(-0.3, 1.1, 0);
-      g.add(leftArm);
-      const rightArm = new THREE.Mesh(armGeo, sMat);
-      rightArm.position.set(0.3, 1.1, 0);
-      g.add(rightArm);
+    const crowdShirtMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const crowdPantsMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const crowdHeadMat = new THREE.MeshLambertMaterial({ color: 0xe2b796 });
+    const crowdStickMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
-      let stick: THREE.Mesh | undefined;
-      if (mode === 'cheer' && idx % 2 === 0) {
-        stick = new THREE.Mesh(
-          stickGeo,
-          new THREE.MeshBasicMaterial({ color: stickColors[idx % stickColors.length] }),
-        );
-        stick.position.set(0, 0.4, 0.05);
-        rightArm.add(stick);
-      }
-
-      g.position.set(x, 0.12, z);
-      if (mode === 'cheer') g.rotation.y = Math.atan2(STAGE_X - x, STAGE_Z - z);
-      this.eventOnlyGroup.add(g);
+    const stickColorList: number[] = [];
+    const spawnActor = (x: number, z: number, mode: 'cheer' | 'stroll', idx: number, yawOverride?: number) => {
+      const stickIdx = mode === 'cheer' && idx % 2 === 0 ? stickColorList.length : -1;
+      if (stickIdx >= 0) stickColorList.push(stickColors[idx % stickColors.length]);
       this.crowd.push({
-        group: g,
-        leftArm,
-        rightArm,
-        stick,
-        baseX: x,
-        baseZ: z,
+        x,
+        y: 0.12,
+        z,
+        yaw: yawOverride ?? (mode === 'cheer' ? Math.atan2(STAGE_X - x, STAGE_Z - z) : 0),
+        leftArmX: -1.9,
+        rightArmX: -2.2,
+        stickIdx,
         phase: Math.random() * Math.PI * 2,
         speed: mode === 'cheer' ? 3.8 + Math.random() * 2.4 : 2.1 + Math.random() * 1.4,
         mode,
@@ -874,11 +881,51 @@ export class NyeCountdownEvent {
         const distOut = 2.4 + (q % 2) * 0.75;
         const px = s.x + fx * distOut + rx * lat;
         const pz = s.z + fz * distOut + rz * lat;
-        spawnActor(px, pz, 'cheer', 62 + si * 3 + q);
-        const last = this.crowd[this.crowd.length - 1];
-        if (last) last.group.rotation.y = Math.atan2(s.x - px, s.z - pz);
+        spawnActor(px, pz, 'cheer', 62 + si * 3 + q, Math.atan2(s.x - px, s.z - pz));
       }
     });
+
+    const nCrowd = this.crowd.length;
+    this.crowdTorsoInst = new THREE.InstancedMesh(torsoGeo, crowdShirtMat, nCrowd);
+    this.crowdLegsInst = new THREE.InstancedMesh(legGeo, crowdPantsMat, nCrowd);
+    this.crowdHeadInst = new THREE.InstancedMesh(headGeo, crowdHeadMat, nCrowd);
+    this.crowdLeftArmInst = new THREE.InstancedMesh(armGeo, crowdShirtMat, nCrowd);
+    this.crowdRightArmInst = new THREE.InstancedMesh(armGeo, crowdShirtMat, nCrowd);
+    this.crowdStickInst = new THREE.InstancedMesh(stickGeo, crowdStickMat, Math.max(1, stickColorList.length));
+
+    for (let i = 0; i < nCrowd; i++) {
+      _nyeColor.setHex(shirtColors[i % shirtColors.length]);
+      this.crowdTorsoInst.setColorAt(i, _nyeColor);
+      this.crowdLeftArmInst.setColorAt(i, _nyeColor);
+      this.crowdRightArmInst.setColorAt(i, _nyeColor);
+      _nyeColor.setHex(pantsColors[i % pantsColors.length]);
+      this.crowdLegsInst.setColorAt(i, _nyeColor);
+    }
+    for (let i = 0; i < stickColorList.length; i++) {
+      _nyeColor.setHex(stickColorList[i]);
+      this.crowdStickInst.setColorAt(i, _nyeColor);
+    }
+    this.crowdTorsoInst.frustumCulled = false;
+    this.crowdLegsInst.frustumCulled = false;
+    this.crowdHeadInst.frustumCulled = false;
+    this.crowdLeftArmInst.frustumCulled = false;
+    this.crowdRightArmInst.frustumCulled = false;
+    this.crowdStickInst.frustumCulled = false;
+    this.crowdTorsoInst.instanceColor!.needsUpdate = true;
+    this.crowdLeftArmInst.instanceColor!.needsUpdate = true;
+    this.crowdRightArmInst.instanceColor!.needsUpdate = true;
+    this.crowdLegsInst.instanceColor!.needsUpdate = true;
+    if (this.crowdStickInst.instanceColor) this.crowdStickInst.instanceColor.needsUpdate = true;
+
+    this.eventOnlyGroup.add(
+      this.crowdTorsoInst,
+      this.crowdLegsInst,
+      this.crowdHeadInst,
+      this.crowdLeftArmInst,
+      this.crowdRightArmInst,
+      this.crowdStickInst,
+    );
+    this.syncCrowdInstances();
 
     // 5. Event-Only Jammed Roadside Traffic Cars (visible during 19:00..02:00 countdown!)
     const jamColors = [0xdc2626, 0xe2e8f0, 0x1e3a8a, 0x0f172a, 0xf59e0b, 0x0f766e, 0x64748b, 0x7c3aed];
@@ -975,7 +1022,104 @@ export class NyeCountdownEvent {
     this.pPoints.frustumCulled = false;
     this.group.add(this.pPoints);
 
+    // 8. Batch static opaque meshes across jamCarsGroup, eventOnlyGroup & main field group (~829 DC -> ~22 DC!)
+    mergeStaticCitySubtree(this.jamCarsGroup, { targetParent: this.jamCarsGroup });
+
+    const eventDynamicSkip = new Set<THREE.Object3D>([
+      this.jamCarsGroup,
+      this.crowdTorsoInst,
+      this.crowdLegsInst,
+      this.crowdHeadInst,
+      this.crowdLeftArmInst,
+      this.crowdRightArmInst,
+      this.crowdStickInst,
+      this.singerGroup,
+      this.guitaristGroup,
+      this.djGroup,
+      screen,
+      ...this.spotBeams,
+    ]);
+    const floodMatSet = new Set<THREE.Material>(this.floodMats);
+    mergeStaticCitySubtree(this.eventOnlyGroup, {
+      skipObject: (obj) => {
+        if (eventDynamicSkip.has(obj)) return true;
+        const m = obj as THREE.Mesh;
+        if (m.isMesh && m.material === this.fairyMat) return true;
+        return false;
+      },
+      targetParent: this.eventOnlyGroup,
+    });
+
+    mergeStaticCitySubtree(this.group, {
+      skipObject: (obj) => {
+        if (obj === this.eventOnlyGroup || obj === this.skyTextMesh || obj === this.pPoints) return true;
+        const m = obj as THREE.Mesh;
+        if (m.isMesh && !Array.isArray(m.material) && floodMatSet.has(m.material)) return true;
+        return false;
+      },
+      targetParent: this.group,
+    });
+
     this.drawStageScreen(23.5, false, false, 0);
+  }
+
+  private syncCrowdInstances(): void {
+    const n = this.crowd.length;
+    for (let i = 0; i < n; i++) {
+      const a = this.crowd[i];
+      const sinY = Math.sin(a.yaw);
+      const cosY = Math.cos(a.yaw);
+
+      // Torso
+      _nyeDummy.position.set(a.x, a.y + 1.02, a.z);
+      _nyeDummy.rotation.set(0, a.yaw, 0);
+      _nyeDummy.scale.setScalar(1);
+      _nyeDummy.updateMatrix();
+      this.crowdTorsoInst.setMatrixAt(i, _nyeDummy.matrix);
+
+      // Legs
+      _nyeDummy.position.set(a.x, a.y + 0.34, a.z);
+      _nyeDummy.updateMatrix();
+      this.crowdLegsInst.setMatrixAt(i, _nyeDummy.matrix);
+
+      // Head
+      _nyeDummy.position.set(a.x, a.y + 1.54, a.z);
+      _nyeDummy.updateMatrix();
+      this.crowdHeadInst.setMatrixAt(i, _nyeDummy.matrix);
+
+      // Left arm (offset local -0.3 on X)
+      _nyeArmDummy.position.set(a.x - cosY * 0.3, a.y + 1.1, a.z + sinY * 0.3);
+      _nyeArmDummy.rotation.set(a.leftArmX, a.yaw, 0, 'YXZ');
+      _nyeArmDummy.scale.setScalar(1);
+      _nyeArmDummy.updateMatrix();
+      this.crowdLeftArmInst.setMatrixAt(i, _nyeArmDummy.matrix);
+
+      // Right arm (offset local +0.3 on X)
+      _nyeArmDummy.position.set(a.x + cosY * 0.3, a.y + 1.1, a.z - sinY * 0.3);
+      _nyeArmDummy.rotation.set(a.rightArmX, a.yaw, 0, 'YXZ');
+      _nyeArmDummy.updateMatrix();
+      this.crowdRightArmInst.setMatrixAt(i, _nyeArmDummy.matrix);
+
+      // Lightstick attached to right arm tip when cheering
+      if (a.stickIdx >= 0) {
+        const upX = Math.sin(a.rightArmX);
+        const upY = Math.cos(a.rightArmX);
+        _nyeDummy.position.set(
+          a.x + cosY * 0.3 + sinY * (upX * 0.4 + 0.05),
+          a.y + 1.1 + upY * 0.4,
+          a.z - sinY * 0.3 + cosY * (upX * 0.4 + 0.05),
+        );
+        _nyeDummy.rotation.set(a.rightArmX, a.yaw, 0, 'YXZ');
+        _nyeDummy.updateMatrix();
+        this.crowdStickInst.setMatrixAt(a.stickIdx, _nyeDummy.matrix);
+      }
+    }
+    this.crowdTorsoInst.instanceMatrix.needsUpdate = true;
+    this.crowdLegsInst.instanceMatrix.needsUpdate = true;
+    this.crowdHeadInst.instanceMatrix.needsUpdate = true;
+    this.crowdLeftArmInst.instanceMatrix.needsUpdate = true;
+    this.crowdRightArmInst.instanceMatrix.needsUpdate = true;
+    this.crowdStickInst.instanceMatrix.needsUpdate = true;
   }
 
   public static isEventActiveHour(timeHour: number): boolean {
@@ -1002,10 +1146,10 @@ export class NyeCountdownEvent {
       sound.playMidnightFanfare(gain);
       sound.playFireworkBurst(gain, true);
     }
-    // Immediate grand eruption burst right above KL Football Field!
+    // Immediate grand CNY crimson & gold burst right above KL Football Field!
     this.spawnFieldBurst(CX, 54, CZ + 2, 0xfde047, 130);
-    this.spawnFieldBurst(CX - 20, 48, CZ + 6, 0xf43f5e, 110);
-    this.spawnFieldBurst(CX + 20, 50, CZ + 6, 0x38bdf8, 110);
+    this.spawnFieldBurst(CX - 20, 48, CZ + 6, 0xef4444, 110);
+    this.spawnFieldBurst(CX + 20, 50, CZ + 6, 0xf97316, 110);
   }
 
   private spawnFieldBurst(x: number, y: number, z: number, hex: number, count: number): void {
@@ -1044,58 +1188,42 @@ export class NyeCountdownEvent {
     const w = 512;
     const h = 256;
 
-    // Vibrant animated concert gradient backdrop
+    // Vibrant CNY crimson & gold animated stage LED backdrop (NO countdown timer!)
     const grad = ctx.createLinearGradient(0, 0, w, h);
-    if (isMidnightWindow) {
-      grad.addColorStop(0, '#7c2d12');
-      grad.addColorStop(0.5, '#be123c');
-      grad.addColorStop(1, '#3b0764');
-    } else {
-      grad.addColorStop(0, '#0f172a');
-      grad.addColorStop(0.5, '#312e81');
-      grad.addColorStop(1, '#701a75');
-    }
+    grad.addColorStop(0, '#7f1d1d');
+    grad.addColorStop(0.5, isMidnightWindow ? '#b91c1c' : '#991b1b');
+    grad.addColorStop(1, '#78350f');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Animated equalizer bars at bottom
+    // Subtle festive golden lantern border
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
+
+    // Animated golden silk equalizer/drum pulse bars
     const barCount = 24;
     for (let i = 0; i < barCount; i++) {
-      const amp = 16 + Math.abs(Math.sin(this.elapsed * 5.2 + i * 0.55)) * 48;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(56,189,248,0.55)' : 'rgba(250,204,21,0.55)';
-      ctx.fillRect(16 + i * 20, h - amp, 12, amp);
+      const amp = 12 + Math.abs(Math.sin(this.elapsed * 4.4 + i * 0.55)) * 34;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(253,224,71,0.52)' : 'rgba(249,115,22,0.52)';
+      ctx.fillRect(22 + i * 19.5, h - amp - 12, 11, amp);
     }
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fde047';
+    ctx.font = '900 58px system-ui, sans-serif';
+    ctx.fillText('恭喜发财 · 新年快乐', w / 2, 86);
+    ctx.fillStyle = '#fffbeb';
+    ctx.font = 'bold 26px system-ui, sans-serif';
+    ctx.fillText('KL CNY 2027 FESTIVAL', w / 2, 146);
+    ctx.fillStyle = '#fed7aa';
+    ctx.font = 'bold 18px system-ui, sans-serif';
+    ctx.fillText('LIVE LION DANCE · FOOD & LANTERN BAZAAR', w / 2, 184);
 
-    if (isMidnightWindow) {
-      ctx.fillStyle = '#fde047';
-      ctx.font = '900 50px system-ui, sans-serif';
-      ctx.fillText('WELCOME TO 2027!', w / 2, 92);
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = 'bold 24px system-ui, sans-serif';
-      ctx.fillText(`★  LIVE: ${this.singerName}  ★`, w / 2, 150);
-    } else if (isFinalCountdown) {
-      ctx.fillStyle = '#fde047';
-      ctx.font = '900 108px system-ui, sans-serif';
-      ctx.fillText(String(Math.max(1, countdownSec)), w / 2, 110);
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = 'bold 22px system-ui, sans-serif';
-      ctx.fillText('COUNTDOWN TO 2027', w / 2, 178);
-    } else {
-      const { hhmmss } = formatClock(timeHour);
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = 'bold 20px system-ui, sans-serif';
-      ctx.fillText(`LIVE ON STAGE: ${this.singerName}`, w / 2, 48);
-      ctx.fillStyle = '#fde047';
-      ctx.font = '900 64px monospace';
-      ctx.fillText(hhmmss, w / 2, 118);
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = 'bold 20px system-ui, sans-serif';
-      ctx.fillText('KL COUNTDOWN 2027 · TILL 2:00 AM', w / 2, 178);
-    }
-
+    void timeHour;
+    void isFinalCountdown;
+    void countdownSec;
     this.stageScreenTex.needsUpdate = true;
   }
 
@@ -1113,118 +1241,108 @@ export class NyeCountdownEvent {
     this.elapsed += safeDt;
 
     const normH = ((timeHour % 24) + 24) % 24;
-    const active = NyeCountdownEvent.isEventActiveHour(normH);
-    const isMidnightHour = normH >= 0 && normH < 2.0;
-
-    let justHitMidnight = false;
-    if (this.prevHour >= 23.0 && normH < 2.0) {
-      justHitMidnight = true;
-      this.triggerMidnightShowcase(sound, allowAudio, camPos);
-    }
+    const isEvening = normH >= 18.0 || normH < 5.5;
     this.prevHour = normH;
 
     if (this.showcaseTimer > 0) this.showcaseTimer = Math.max(0, this.showcaseTimer - safeDt);
 
-    // Always keep stage, stalls, singer, band, lights & crowd visible so KL Football Field is never empty!
-    // Bumper-to-bumper jam cars kick in during the evening countdown (19:00..02:00) or showcase.
+    // CNY Festival runs all day & glows extra bright in the evening!
     this.eventOnlyGroup.visible = true;
-    this.jamCarsGroup.visible = active || this.showcaseTimer > 0;
+    this.jamCarsGroup.visible = isEvening || this.showcaseTimer > 0;
 
-    // Floodlights turn crisp warm bright at dusk/night or during event
-    const floodColor = active || nightFactor > 0.25 ? 0xfef3c7 : 0xdbeafe;
+    // Warm festive golden floodlights at dusk/night
+    const floodColor = isEvening || nightFactor > 0.25 ? 0xfef3c7 : 0xfff7ed;
     for (const fm of this.floodMats) fm.color.setHex(floodColor);
 
-    const { hhmmss, s } = formatClock(normH);
-    const secsToMidnight = normH >= 19.0 ? Math.max(0, Math.round((24 - normH) * 3600)) : 0;
-    const isFinalCountdown = normH >= 23.98 && normH < 24 && secsToMidnight <= 10 && secsToMidnight >= 1;
+    const { hhmmss } = formatClock(normH);
     const distToPlayer = Math.hypot(playerX - CX, playerZ - CZ);
     const audioGain = Math.max(0, Math.min(1, 1 - distToPlayer / 135));
 
-    // Animate fairy bulbs softly
-    const pulse = 0.85 + Math.sin(this.elapsed * 4.5) * 0.15;
-    this.fairyMat.color.setRGB(1 * pulse, 0.86 * pulse, 0.28 * pulse);
+    // Gently pulse red silk lanterns
+    const pulse = 0.86 + Math.sin(this.elapsed * 3.2) * 0.14;
+    this.fairyMat.color.setRGB(1.0 * pulse, 0.24 * pulse, 0.16 * pulse);
 
-    // Animate sweeping spotlights
+    // Animate sweeping warm crimson & gold festival spotlights
     for (let i = 0; i < this.spotBeams.length; i++) {
-      this.spotBeams[i].rotation.z = Math.sin(this.elapsed * (1.2 + i * 0.25) + i) * 0.55;
+      this.spotBeams[i].rotation.z = Math.sin(this.elapsed * (1.1 + i * 0.22) + i) * 0.5;
     }
 
-    // Animate invited singer + band members dancing to the music!
-    const b = this.elapsed * 5.2;
-    this.singerGroup.position.y = 1.56 + Math.abs(Math.sin(b)) * 0.18;
-    this.singerGroup.rotation.y = Math.sin(b * 0.5) * 0.35;
-    this.singerArmR.rotation.x = -0.8 + Math.sin(b * 1.1) * 0.35;
-    this.guitaristGroup.position.y = 1.56 + Math.abs(Math.sin(b + 1.1)) * 0.1;
-    this.guitaristGroup.rotation.y = 0.2 + Math.sin(b * 0.45) * 0.28;
-    this.djGroup.position.y = 1.56 + Math.abs(Math.sin(b * 1.5)) * 0.12;
+    // Animate twin lion dancers & big drum performer bouncing to festive drumbeat!
+    const b = this.elapsed * 4.8;
+    this.singerGroup.position.y = 1.56 + Math.abs(Math.sin(b)) * 0.24;
+    this.singerGroup.rotation.y = Math.sin(b * 0.5) * 0.32;
+    this.singerGroup.rotation.x = Math.sin(b * 1.1) * 0.08;
+    this.singerArmR.rotation.x = -0.3 + Math.sin(b * 1.2) * 0.25;
+    this.guitaristGroup.position.y = 1.56 + Math.abs(Math.sin(b + 1.2)) * 0.22;
+    this.guitaristGroup.rotation.y = -0.15 + Math.sin(b * 0.45 + 0.8) * 0.3;
+    this.djGroup.position.y = 1.56 + Math.abs(Math.sin(b * 1.5)) * 0.08;
 
-    // Animate cheering crowd & strolling bazaar NPCs (walking in and out!)
-    for (const a of this.crowd) {
-      if (a.mode === 'cheer') {
-        const j = Math.max(0, Math.sin(this.elapsed * a.speed + a.phase));
-        a.group.position.y = 0.12 + j * (isMidnightHour || this.showcaseTimer > 0 ? 0.52 : 0.24);
-        a.rightArm.rotation.x = -2.2 + Math.sin(this.elapsed * a.speed * 1.4 + a.phase) * 0.55;
-        a.leftArm.rotation.x = -1.9 + Math.cos(this.elapsed * a.speed * 1.1 + a.phase) * 0.5;
-      } else {
-        const idx = a.pathIdx ?? 0;
-        const target = STROLL_WAYPOINTS[idx];
-        const dx = target[0] - a.group.position.x;
-        const dz = target[1] - a.group.position.z;
-        const d = Math.hypot(dx, dz);
-        if (d < 1.1) {
-          const step = a.pathDir ?? 1;
-          a.pathIdx = (idx + step + STROLL_WAYPOINTS.length) % STROLL_WAYPOINTS.length;
+    // Animate festive CNY crowd & strolling bazaar visitors via InstancedMeshes (~15 Hz, culled beyond 195m!)
+    const crowdNear = distToPlayer < 195 || Math.hypot(camPos.x - CX, camPos.z - CZ) < 220;
+    if (crowdNear && this.elapsed - this.lastCrowdUpdate >= 0.065) {
+      const crowdDt = this.lastCrowdUpdate < 0 ? safeDt : Math.min(0.15, this.elapsed - this.lastCrowdUpdate);
+      this.lastCrowdUpdate = this.elapsed;
+      for (let i = 0; i < this.crowd.length; i++) {
+        const a = this.crowd[i];
+        if (a.mode === 'cheer') {
+          const j = Math.max(0, Math.sin(this.elapsed * a.speed + a.phase));
+          a.y = 0.12 + j * (this.showcaseTimer > 0 ? 0.46 : 0.22);
+          a.rightArmX = -2.1 + Math.sin(this.elapsed * a.speed * 1.3 + a.phase) * 0.5;
+          a.leftArmX = -1.8 + Math.cos(this.elapsed * a.speed * 1.0 + a.phase) * 0.45;
         } else {
-          const move = Math.min(d, a.speed * safeDt);
-          a.group.position.x += (dx / d) * move;
-          a.group.position.z += (dz / d) * move;
-          a.group.rotation.y = Math.atan2(dx, dz);
-          const swing = Math.sin(this.elapsed * 6.5 + a.phase) * 0.45;
-          a.leftArm.rotation.x = swing;
-          a.rightArm.rotation.x = -swing;
+          const idx = a.pathIdx ?? 0;
+          const target = STROLL_WAYPOINTS[idx];
+          const dx = target[0] - a.x;
+          const dz = target[1] - a.z;
+          const d = Math.hypot(dx, dz);
+          if (d < 1.1) {
+            const step = a.pathDir ?? 1;
+            a.pathIdx = (idx + step + STROLL_WAYPOINTS.length) % STROLL_WAYPOINTS.length;
+          } else {
+            const move = Math.min(d, a.speed * crowdDt);
+            a.x += (dx / d) * move;
+            a.z += (dz / d) * move;
+            a.yaw = Math.atan2(dx, dz);
+            const swing = Math.sin(this.elapsed * 6.5 + a.phase) * 0.45;
+            a.leftArmX = swing;
+            a.rightArmX = -swing;
+          }
         }
       }
+      this.syncCrowdInstances();
     }
 
-    // Refresh stage LED canvas ~4 Hz (super fast!)
+    // Refresh stage LED canvas ~4 Hz
     if (this.elapsed - this.lastScreenDraw > 0.24) {
       this.lastScreenDraw = this.elapsed;
-      this.drawStageScreen(normH, isMidnightHour || this.showcaseTimer > 0, isFinalCountdown, secsToMidnight);
+      this.drawStageScreen(normH, this.showcaseTimer > 0, false, 0);
     }
 
-    // Live concert music pulse & final 10-second countdown beeps
+    // Rhythmic CNY lion-dance drumbeat pulse near the field (no countdown beeps!)
     this.beatTimer += safeDt;
-    if (this.beatTimer >= 0.46) {
-      this.beatTimer -= 0.46;
-      if (allowAudio && sound && audioGain > 0.04) {
-        sound.playNyeConcertBeat(audioGain, isMidnightHour || this.showcaseTimer > 0, this.beatStep++);
+    if (this.beatTimer >= 0.52) {
+      this.beatTimer -= 0.52;
+      if (allowAudio && sound && audioGain > 0.05) {
+        sound.playNyeConcertBeat(audioGain * 0.72, this.showcaseTimer > 0, this.beatStep++);
       }
     }
-    if (isFinalCountdown && secsToMidnight !== this.lastCountdownSec) {
-      this.lastCountdownSec = secsToMidnight;
-      if (allowAudio && sound) sound.playCountdownBeep(false, Math.max(0.35, audioGain));
-    } else if (!isFinalCountdown && this.lastCountdownSec !== -1 && isMidnightHour) {
-      this.lastCountdownSec = -1;
-      if (allowAudio && sound) sound.playCountdownBeep(true, Math.max(0.45, audioGain));
-    }
 
-    // Firework sky banner "Welcome to 2027" (glows during 00:00..02:00 or manual showcase!)
-    const showBanner = isMidnightHour || this.showcaseTimer > 0;
-    const targetOpacity = showBanner ? 0.94 + Math.sin(this.elapsed * 5) * 0.06 : 0;
+    // Glowing CNY sky banner: "恭喜发财 · 新年快乐" (visible at night or during CNY firework show!)
+    const showBanner = isEvening || this.showcaseTimer > 0;
+    const targetOpacity = showBanner ? 0.9 + Math.sin(this.elapsed * 3.5) * 0.08 : 0;
     this.skyTextMat.opacity += (targetOpacity - this.skyTextMat.opacity) * Math.min(1, safeDt * 2.5);
     this.skyTextMesh.visible = this.skyTextMat.opacity > 0.02;
     if (this.skyTextMesh.visible) {
-      // Billboard toward camera so readable from KL Football Field AND My Property Plot!
       this.skyTextMesh.lookAt(camPos.x, this.skyTextMesh.position.y, camPos.z);
     }
 
-    // Launch rhythmic fireworks over KL Football Field at midnight (00:00..02:00) or during showcase
+    // Launch rhythmic red & gold CNY fireworks over KL Football Field at night or during show
     if (showBanner) {
       this.fireworkTimer += safeDt;
-      const rate = this.showcaseTimer > 0 ? 0.42 : 1.05;
+      const rate = this.showcaseTimer > 0 ? 0.45 : 1.65;
       if (this.fireworkTimer >= rate) {
         this.fireworkTimer = 0;
-        const palette = [0xfde047, 0xf43f5e, 0x38bdf8, 0xa855f7, 0x4ade80, 0xf97316];
+        const palette = [0xef4444, 0xfde047, 0xf97316, 0xfbbf24, 0xf43f5e, 0xfef08a];
         const bx = CX + (Math.random() - 0.5) * 52;
         const by = 40 + Math.random() * 24;
         const bz = CZ + (Math.random() - 0.5) * 38;
@@ -1233,9 +1351,9 @@ export class NyeCountdownEvent {
           by,
           bz,
           palette[Math.floor(Math.random() * palette.length)],
-          this.showcaseTimer > 0 ? 95 : 70,
+          this.showcaseTimer > 0 ? 92 : 58,
         );
-        if (allowAudio && sound && audioGain > 0.08 && Math.random() < 0.7) {
+        if (allowAudio && sound && audioGain > 0.08 && Math.random() < 0.65) {
           sound.playFireworkBurst(audioGain * 0.85, this.showcaseTimer > 0);
         }
       }
@@ -1273,19 +1391,13 @@ export class NyeCountdownEvent {
     }
 
     const nearbyStall = this.findNearbyStall(playerX, playerZ);
-    const countdownLabel = isMidnightHour || this.showcaseTimer > 0
-      ? 'WELCOME TO 2027!'
-      : active
-        ? isFinalCountdown
-          ? `COUNTDOWN: ${secsToMidnight}s`
-          : `T-${String(Math.floor(secsToMidnight / 3600)).padStart(2, '0')}:${String(Math.floor((secsToMidnight % 3600) / 60)).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-        : 'FESTIVAL LIVE · FIREWORKS 12 AM';
+    const countdownLabel = '恭喜发财 · CNY 2027 FESTIVAL';
 
     return {
-      justHitMidnight,
+      justHitMidnight: false,
       hud: {
         active: true,
-        isMidnight: isMidnightHour || this.showcaseTimer > 0,
+        isMidnight: this.showcaseTimer > 0,
         countdownLabel,
         singerName: this.singerName,
         nearbyStallName: nearbyStall?.name ?? null,

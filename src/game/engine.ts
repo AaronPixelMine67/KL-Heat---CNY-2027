@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import {
   ALL_TRANSIT_STATIONS,
   BERJAYA_TS_POS,
+  CHINESE_KAMPUNG_BOUNDS,
+  CHINESE_KAMPUNG_POS,
   CUSTOM_PLOT_DOOR_POS,
   CUSTOM_PLOT_POS,
   ENTERABLE_PORTALS,
@@ -110,14 +112,16 @@ import {
   buildDealershipVehicleModel,
   buildShowroomInterior,
 } from './dealershipModels';
-import { getPropertySpec } from './properties';
+import { PROPERTY_PLOTS, getPlotDef, getPropertySpec } from './properties';
 import { buildPropertyExterior, buildPropertyInterior } from './propertyModels';
+import { buildMallOutdoorEvents, type MallBazaarHandle } from './mallEvents';
 import {
   buildKLCNYRaceTrack,
   buildRaceShowcaseStage,
   type RaceShowcaseStage,
 } from './raceModels';
 import { buildKuenChengHighSchool } from './kuenChengSchool';
+import { buildChineseKampung, type ChineseKampungBuildResult } from './chineseKampung';
 import {
   PROTOTYPE_CAR_MAP,
   PROTOTYPE_CARS,
@@ -128,7 +132,7 @@ import {
   getRaceTrackPoint,
   isInsideRaceTrackComplex,
 } from './raceTrack';
-import { CNYFireworksShow } from './fireworks';
+import { CNYFireworksShow, type FireworkSite } from './fireworks';
 import { buildKlRiverAndMasjidJamek, type KlLandmarksHandle } from './klLandmarks';
 import { NyeCountdownEvent } from './nyeEvent';
 import { SoundEngine } from './audio';
@@ -165,6 +169,7 @@ import {
   type MissionStatus,
   type NyeEventHudState,
   type PerfStats,
+  type PropertyPlotState,
   type PropertyType,
   type PrototypeVehicleType,
   type RaceStanding,
@@ -250,6 +255,8 @@ interface VehicleEntity {
   tollPhase?: 'cruise' | 'approaching' | 'paying' | 'stuck_no_money' | 'passed';
   tollTimer?: number;
   tollActiveId?: string | null;
+  isTollLoop?: boolean;
+  tollHomePos?: number;
 }
 
 interface CharacterEntity {
@@ -322,6 +329,8 @@ const VEHICLE_NAMES: Record<VehicleType, string[]> = {
   grab: ['GrabCar · Bezza', 'GrabCar · Vios', 'GrabCar · City'],
   police: ['PDRM Civic Type R'],
   bus: ['Rapid KL · B101', 'Rapid KL · U80'],
+  coach: ['Transnasional Express', 'Aeroline KL–PG', 'KKKL Touring Coach'],
+  semi: ['Volvo FH16 Container', 'Scania R500 Haulier', 'KL Express Freight'],
   escalade: ['Cadillack Kaileide'],
   hellcat: ['Doge Challenger Heavencat'],
   tacoma: ['Takeno Takoma'],
@@ -341,8 +350,8 @@ const VEHICLE_NAMES: Record<VehicleType, string[]> = {
 const CAR_COLORS = [0xe8edf2, 0xc81e1e, 0x1d4ed8, 0x0f766e, 0x262b33, 0xd97706, 0x64748b, 0x8b1e3f];
 
 // Hard entity pool caps for steady 60 FPS in browser iframes
-const MAX_TRAFFIC_CARS = 8;
-const MAX_NPCS = 10;
+const MAX_TRAFFIC_CARS = 26;
+const MAX_NPCS = 16;
 const MAX_VEHICLE_CRASHES = 10;
 const BASE_CAMERA_FAR = 180;
 const BASE_FOG_NEAR = 68;
@@ -399,6 +408,7 @@ export class KLGameEngine {
   private camera: THREE.PerspectiveCamera;
   private textures: ProceduralTexturePack;
   private sound = new SoundEngine();
+  private radioPlaying = false;
 
   private clock = new THREE.Clock();
   private rafId = 0;
@@ -579,6 +589,7 @@ export class KLGameEngine {
   private ownedShopItems: Record<string, number> = {};
   private klLandmarks: KlLandmarksHandle | null = null;
   private nyeEvent: NyeCountdownEvent | null = null;
+  private chineseKampung: ChineseKampungBuildResult | null = null;
   private nyeHudState: NyeEventHudState | null = null;
   private savedOutsidePos = { x: 0, y: 0, z: 18, yaw: Math.PI };
   private interiors: Partial<Record<InteriorId, InteriorRoomRig>> = {};
@@ -593,9 +604,30 @@ export class KLGameEngine {
   private showroomOrbitAuto = true;
   private customProperty: PropertyType = 'empty';
   private propertyMenuOpen = false;
+  private activePlotId = 0;
+  private propertyPlots: PropertyPlotState[] = PROPERTY_PLOTS.map((p) => ({
+    id: p.id,
+    name: p.name,
+    district: p.district,
+    x: p.x,
+    z: p.z,
+    price: p.price,
+    owned: p.defaultOwned,
+    builtType: 'empty',
+    gateOpen: false,
+  }));
   private propertyExteriorGroup: THREE.Group | null = null;
   private propertyPlotBeacon: THREE.Group | null = null;
+  private propertyPlotGroups: Array<THREE.Group | null> = PROPERTY_PLOTS.map(() => null);
+  private propertyPlotBeacons: Array<THREE.Group | null> = PROPERTY_PLOTS.map(() => null);
+  private propertyPlotVehicles: Array<VehicleEntity[]> = PROPERTY_PLOTS.map(() => []);
   private propertyVehicles: VehicleEntity[] = [];
+  private mallEvents: MallBazaarHandle | null = null;
+  private aiSolidTick = false;
+  private driveThrottleSmooth = 0;
+  private driveSteerSmooth = 0;
+  private driveBodyRoll = 0;
+  private driveBodyPitch = 0;
   private activeParkingMall: { name: string; exitX: number; exitZ: number; exitYaw: number } | null = null;
   private pendingRampEntry: UndergroundParkingRampDef | null = null;
 
@@ -783,6 +815,13 @@ export class KLGameEngine {
     if (this.missionBeaconGroup) skipStaticSet.add(this.missionBeaconGroup);
     if (this.propertyExteriorGroup) skipStaticSet.add(this.propertyExteriorGroup);
     if (this.propertyPlotBeacon) skipStaticSet.add(this.propertyPlotBeacon);
+    this.propertyPlotBeacons.forEach((b) => {
+      if (b) skipStaticSet.add(b);
+    });
+    this.propertyPlotGroups.forEach((g) => {
+      if (g) skipStaticSet.add(g);
+    });
+    if (this.mallEvents?.group) skipStaticSet.add(this.mallEvents.group);
     if (this.raceShowcase?.group) skipStaticSet.add(this.raceShowcase.group);
     this.fountains.forEach((f) => skipStaticSet.add(f.mesh));
     this.portalBeacons.forEach((b) => skipStaticSet.add(b.group));
@@ -1024,7 +1063,7 @@ export class KLGameEngine {
       this.exitUndergroundOrTrain();
     }
     this.fireworks.triggerSalvo(this.camera.position, this.sound, !this.sound.isMuted());
-    this.crimeBanner = 'CNY 2027 Midnight Fireworks over Petronas & Merdeka 118!';
+    this.crimeBanner = 'CNY 2027 Fireworks erupting over every KL Mall, Petronas & Merdeka 118!';
     this.crimeBannerTimer = 4.0;
     this.emitHud();
   }
@@ -1039,14 +1078,14 @@ export class KLGameEngine {
       this.playerRig.group.visible = true;
     }
     this.weather = 'clear';
-    this.setTimeHour(23.85); // 11:51 PM live countdown!
+    this.setTimeHour(19.5); // Warm festive lantern evening!
     this.playerX = KL_FOOTBALL_FIELD_POS.x;
-    this.playerZ = KL_FOOTBALL_FIELD_POS.z - 22; // north entrance facing stage & bazaar
+    this.playerZ = KL_FOOTBALL_FIELD_POS.z - 22; // north entrance facing lion dance stage & CNY bazaar
     this.playerY = 0;
     this.playerYaw = 0;
     this.camYaw = Math.PI;
     this.camPitch = 0.16;
-    this.crimeBanner = 'KL Football Field · Live NYE 2027 Countdown till 2:00 AM!';
+    this.crimeBanner = 'KL Football Field · 恭喜发财 CNY 2027 Festival & Bazaar!';
     this.crimeBannerTimer = 4.5;
     this.emitHud();
   }
@@ -1057,7 +1096,7 @@ export class KLGameEngine {
     if (this.insideStation || this.ridingTrain) this.exitUndergroundOrTrain();
     this.weather = 'clear';
     this.fireworksEnabled = true;
-    this.setTimeHour(0.0); // 12:00 AM!
+    this.setTimeHour(20.5); // Vibrant lantern night sky!
     this.playerX = KL_FOOTBALL_FIELD_POS.x;
     this.playerZ = KL_FOOTBALL_FIELD_POS.z - 16;
     this.playerY = 0;
@@ -1066,7 +1105,7 @@ export class KLGameEngine {
     this.camPitch = -0.14;
     this.nyeEvent?.triggerMidnightShowcase(this.sound, !this.sound.isMuted(), this.camera.position);
     this.fireworks.triggerSalvo(this.camera.position, this.sound, !this.sound.isMuted());
-    this.crimeBanner = 'WELCOME TO 2027! Happy New Year Kuala Lumpur!';
+    this.crimeBanner = '恭喜发财 · CNY 2027 Fireworks over KL Football Field!';
     this.crimeBannerTimer = 6.0;
     this.emitHud();
   }
@@ -1422,6 +1461,27 @@ export class KLGameEngine {
     this.roadMats = [interMat];
     const roadLen = 1200;
     ROAD_COORDS_Z.forEach((rz) => {
+      if (rz === CHINESE_KAMPUNG_POS.z) {
+        // Keep Chinese Kampung (CNY Edition) narrow village lane uncluttered by wide KL arterial asphalt
+        const segments: Array<[number, number]> = [
+          [-roadLen * 0.5, CHINESE_KAMPUNG_BOUNDS.minX],
+          [CHINESE_KAMPUNG_BOUNDS.maxX, roadLen * 0.5],
+        ];
+        segments.forEach(([xMin, xMax]) => {
+          const segLen = xMax - xMin;
+          const m = roadMatH.clone();
+          m.map = this.textures.roadStripeH.clone();
+          m.map.needsUpdate = true;
+          m.map.repeat.set(segLen / ROAD_WIDTH, 1);
+          this.roadMats.push(m);
+          const mesh = new THREE.Mesh(new THREE.PlaneGeometry(segLen, ROAD_WIDTH), m);
+          mesh.rotation.x = -Math.PI / 2;
+          mesh.position.set((xMin + xMax) * 0.5, 0.03, rz);
+          mesh.receiveShadow = true;
+          this.scene.add(mesh);
+        });
+        return;
+      }
       const m = roadMatH.clone();
       m.map = this.textures.roadStripeH.clone();
       m.map.needsUpdate = true;
@@ -1459,6 +1519,26 @@ export class KLGameEngine {
         });
         return;
       }
+      if (rx === CHINESE_KAMPUNG_POS.x) {
+        const segments: Array<[number, number]> = [
+          [-roadLen * 0.5, CHINESE_KAMPUNG_BOUNDS.minZ],
+          [CHINESE_KAMPUNG_BOUNDS.maxZ, roadLen * 0.5],
+        ];
+        segments.forEach(([zMin, zMax]) => {
+          const segLen = zMax - zMin;
+          const m = roadMatV.clone();
+          m.map = this.textures.roadStripeV.clone();
+          m.map.needsUpdate = true;
+          m.map.repeat.set(1, segLen / ROAD_WIDTH);
+          this.roadMats.push(m);
+          const mesh = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH, segLen), m);
+          mesh.rotation.x = -Math.PI / 2;
+          mesh.position.set(rx, 0.035, (zMin + zMax) * 0.5);
+          mesh.receiveShadow = true;
+          this.scene.add(mesh);
+        });
+        return;
+      }
       const m = roadMatV.clone();
       m.map = this.textures.roadStripeV.clone();
       m.map.needsUpdate = true;
@@ -1475,6 +1555,7 @@ export class KLGameEngine {
     const stripeMat = new THREE.MeshBasicMaterial({ color: 0xeeeeee });
     ROAD_COORDS_X.forEach((rx) => {
       ROAD_COORDS_Z.forEach((rz) => {
+        if (rx === CHINESE_KAMPUNG_POS.x && rz === CHINESE_KAMPUNG_POS.z) return;
         const patch = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH + 0.4, ROAD_WIDTH + 0.4), interMat);
         patch.rotation.x = -Math.PI / 2;
         patch.position.set(rx, 0.045, rz);
@@ -2108,7 +2189,7 @@ export class KLGameEngine {
       const color = CAR_COLORS[(rIdx * 3) % CAR_COLORS.length];
       const rig = buildVehicleModel(type, color);
       rig.group.scale.setScalar(0.92);
-      optimizeVehicleMeshCount(rig.group, undefined, true, rig.wheels);
+      optimizeVehicleMeshCount(rig.group, undefined, true, undefined);
       this.scene.add(rig.group);
       this.parkingRampCars.push({
         ramp,
@@ -2141,6 +2222,33 @@ export class KLGameEngine {
 
     // Destructible KL Buildings & Skyline Towers + CNY 2027 lanterns & LED screens
     const defs = createCityBuildings();
+
+    // Register every KL shopping mall for synchronized rooftop firework events!
+    const mallSites: FireworkSite[] = [
+      { id: 'hero_pavilion', name: 'Pavilion KL', x: PAVILION_KL_POS.x, z: PAVILION_KL_POS.z, launchY: 24, burstMinY: 66, burstMaxY: 112, spread: 24, isHero: true },
+      { id: 'hero_trx', name: 'The Exchange TRX', x: TRX_MALL_POS.x, z: TRX_MALL_POS.z, launchY: 24, burstMinY: 70, burstMaxY: 118, spread: 24, isHero: true },
+      { id: 'hero_lot10', name: 'Lot 10', x: LOT_10_POS.x, z: LOT_10_POS.z, launchY: 20, burstMinY: 62, burstMaxY: 104, spread: 18, isHero: true },
+      { id: 'hero_berjaya', name: 'Berjaya Times Square', x: BERJAYA_TS_POS.x, z: BERJAYA_TS_POS.z, launchY: 58, burstMinY: 102, burstMaxY: 152, spread: 28, isHero: true },
+    ];
+    defs.forEach((d) => {
+      if (d.id.startsWith('inf_') || d.id.startsWith('sky_')) return;
+      if (d.name === 'KL Mart Express') return;
+      const isMall = d.style === 'mall' || d.name === 'KL Gateway Mall';
+      if (!isMall) return;
+      if (mallSites.some((s) => Math.hypot(s.x - d.x, s.z - d.z) < 18)) return;
+      const roofY = d.h + 2;
+      mallSites.push({
+        id: d.id,
+        name: d.name,
+        x: d.x,
+        z: d.z,
+        launchY: roofY,
+        burstMinY: roofY + 38,
+        burstMaxY: roofY + 84,
+        spread: Math.min(26, Math.max(12, Math.min(d.w, d.d) * 0.8)),
+      });
+    });
+    this.fireworks.setMallSites(mallSites);
     const ledMatCrimson = new THREE.MeshBasicMaterial({ map: buildCNYLedTexture('新年快乐', '恭喜发财', 'crimson') });
     const ledMatGold = new THREE.MeshBasicMaterial({ map: buildCNYLedTexture('恭喜发财', '新年快乐', 'gold') });
     const ledMatRoyal = new THREE.MeshBasicMaterial({ map: buildCNYLedTexture('新年快乐', '恭喜发财', 'royal') });
@@ -2378,6 +2486,13 @@ export class KLGameEngine {
     kuenCheng.position.set(KUEN_CHENG_POS.x, 0, KUEN_CHENG_POS.z);
     this.scene.add(kuenCheng);
 
+    // Chinese Kampung (CNY Edition) — Traditional Malaysian Kampung Baru village with red lanterns & reunion porches
+    const kampung = buildChineseKampung();
+    kampung.group.position.set(CHINESE_KAMPUNG_POS.x, 0, CHINESE_KAMPUNG_POS.z);
+    this.scene.add(kampung.group);
+    kampung.emissiveMaterials.forEach((m) => this.emissiveMaterials.push(m));
+    this.chineseKampung = kampung;
+
     // Oprus Showroom (Exotics, Luxury SUVs, Off-Road Icons)
     const oprusExt = buildDealershipExterior('oprus');
     oprusExt.position.set(OPRUS_SHOWROOM_POS.x, 0, OPRUS_SHOWROOM_POS.z);
@@ -2388,15 +2503,32 @@ export class KLGameEngine {
     rahmahExt.position.set(RAHMAH_AUTO_POS.x, 0, RAHMAH_AUTO_POS.z);
     this.scene.add(rahmahExt);
 
-    // Custom Player Property Plot (load saved selection if available)
+    // Custom Player Property Plots (Lot 1 free starter + 3 additional buyable plots!)
     try {
-      const saved = window.localStorage.getItem('klheat_custom_property') as PropertyType | null;
-      if (saved && ['empty', 'double_storey', 'bungalow', 'condo_pool', 'park_tower'].includes(saved)) {
-        this.customProperty = saved;
+      const savedV2 = window.localStorage.getItem('klheat_property_plots_v2');
+      if (savedV2) {
+        const parsed = JSON.parse(savedV2) as Array<Partial<PropertyPlotState>>;
+        if (Array.isArray(parsed)) {
+          this.propertyPlots.forEach((plot, idx) => {
+            const p = parsed[idx];
+            if (!p) return;
+            if (typeof p.owned === 'boolean') plot.owned = plot.id === 0 ? true : p.owned;
+            if (p.builtType && ['empty', 'double_storey', 'bungalow', 'condo_pool', 'park_tower'].includes(p.builtType)) {
+              plot.builtType = p.builtType;
+            }
+            if (typeof p.gateOpen === 'boolean') plot.gateOpen = p.gateOpen;
+          });
+        }
+      } else {
+        const saved = window.localStorage.getItem('klheat_custom_property') as PropertyType | null;
+        if (saved && ['empty', 'double_storey', 'bungalow', 'condo_pool', 'park_tower'].includes(saved)) {
+          this.propertyPlots[0].builtType = saved;
+        }
       }
     } catch {
       // ignore storage errors
     }
+    this.customProperty = this.propertyPlots[this.activePlotId]?.builtType ?? 'empty';
     this.rebuildPropertyExterior();
 
     // Iconic Malaysian Yellow-Black Speed Bumps ("Bonggol") across school zones, stations, car park, and Tamans
@@ -2438,31 +2570,36 @@ export class KLGameEngine {
       this.portalBeacons.push({ id: portal.id, group: g, ring });
     });
 
-    // Single golden beacon for the Custom Property Plot entrance
-    const plotBeacon = new THREE.Group();
-    plotBeacon.position.set(CUSTOM_PLOT_DOOR_POS.x, 0, CUSTOM_PLOT_DOOR_POS.z);
-    const pRing = new THREE.Mesh(
-      new THREE.TorusGeometry(2.3, 0.18, 8, 24),
-      new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.92 }),
-    );
-    pRing.rotation.x = Math.PI / 2;
-    pRing.position.y = 0.22;
-    plotBeacon.add(pRing);
-    const pBeam = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.15, 1.55, 8.2, 16, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: 0xfbbf24,
-        transparent: true,
-        opacity: 0.22,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
-    pBeam.position.y = 4.1;
-    plotBeacon.add(pBeam);
-    this.scene.add(plotBeacon);
-    this.propertyPlotBeacon = plotBeacon;
-    this.portalBeacons.push({ id: 'property_double_storey', group: plotBeacon, ring: pRing });
+    // Glowing beacons for ALL 4 Property Plots (gold = owned, emerald = for sale!)
+    PROPERTY_PLOTS.forEach((pDef, idx) => {
+      const state = this.propertyPlots[idx];
+      const colHex = state.owned ? 0xfbbf24 : 0x22c55e;
+      const plotBeacon = new THREE.Group();
+      plotBeacon.position.set(pDef.doorX, 0, pDef.doorZ);
+      const pRing = new THREE.Mesh(
+        new THREE.TorusGeometry(2.3, 0.18, 8, 24),
+        new THREE.MeshBasicMaterial({ color: colHex, transparent: true, opacity: 0.92 }),
+      );
+      pRing.rotation.x = Math.PI / 2;
+      pRing.position.y = 0.22;
+      plotBeacon.add(pRing);
+      const pBeam = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.15, 1.55, 8.2, 16, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: colHex,
+          transparent: true,
+          opacity: 0.22,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      pBeam.position.y = 4.1;
+      plotBeacon.add(pBeam);
+      this.scene.add(plotBeacon);
+      this.propertyPlotBeacons[idx] = plotBeacon;
+      if (idx === 0) this.propertyPlotBeacon = plotBeacon;
+      this.portalBeacons.push({ id: 'property_double_storey', group: plotBeacon, ring: pRing });
+    });
 
     // Interiors (all 6 grand malls, Chinatown, skydeck, parking, dealerships & homes) are lazy-built on demand
     // via ensureInterior(id) so initial load stays ultra-fast and never exhausts GPU memory!
@@ -2607,6 +2744,12 @@ export class KLGameEngine {
     for (let x = -46; x <= 46; x += 11.5) {
       lanternPositions.push([x, 5.8, -68, 1.05]);
       lanternPositions.push([x, 5.8, -110, 1.05]);
+    }
+    // Outdoor stalls, hands-on workshops & dense shopper crowds outside EVERY major KL mall!
+    this.mallEvents = buildMallOutdoorEvents();
+    this.scene.add(this.mallEvents.group);
+    for (const ln of this.mallEvents.lanternCoords) {
+      lanternPositions.push(ln);
     }
 
     const lanternGeo = new THREE.SphereGeometry(0.55, 8, 6);
@@ -2888,6 +3031,7 @@ export class KLGameEngine {
     tamanBounds?: { axis?: 'x' | 'z'; minX: number; maxX: number; roadZ: number },
     tamanId?: string,
     colorOverride?: number,
+    mergeWheels = false,
   ): VehicleEntity {
     const color = colorOverride ?? CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
     const rig = buildVehicleModel(type, color);
@@ -2897,15 +3041,20 @@ export class KLGameEngine {
     for (let wi = 0; wi < rig.wheels.length; wi++) {
       rig.wheels[wi].rotation.order = 'YXZ';
     }
-    // Compress AI traffic / parked vehicles into 1 chassis draw call + 4 separate spinning/steering wheels
+    // Compress AI traffic / police / parked vehicles to minimal draw calls (1 DC for civilian/parked, 3 DC for police w/ lightbar)
     if (occupiedBy === 'civilian' || occupiedBy === 'police' || occupiedBy === 'none') {
       const keep = new Set<THREE.Object3D>();
-      if (rig.steeringWheel) keep.add(rig.steeringWheel);
       if (type === 'police') {
         if (rig.lightbarRed) keep.add(rig.lightbarRed);
         if (rig.lightbarBlue) keep.add(rig.lightbarBlue);
       }
-      optimizeVehicleMeshCount(rig.group, keep.size > 0 ? keep : undefined, true, rig.wheels);
+      optimizeVehicleMeshCount(
+        rig.group,
+        keep.size > 0 ? keep : undefined,
+        true,
+        undefined,
+      );
+      void mergeWheels;
     } else {
       disableShadowsRecursively(rig.group);
     }
@@ -2913,7 +3062,18 @@ export class KLGameEngine {
 
     const names = VEHICLE_NAMES[type];
     const name = names[Math.floor(Math.random() * names.length)];
-    const maxHp = type === 'bus' ? 320 : type === 'police' ? 220 : type === 'coupe' ? 140 : 165;
+    const maxHp =
+      type === 'semi'
+        ? 520
+        : type === 'coach'
+          ? 400
+          : type === 'bus'
+            ? 320
+            : type === 'police'
+              ? 220
+              : type === 'coupe'
+                ? 140
+                : 165;
 
     const v: VehicleEntity = {
       id: this.nextId++,
@@ -2964,7 +3124,7 @@ export class KLGameEngine {
   }
 
   private spawnInitialTraffic(): void {
-    // Hard-capped pool of MAX_TRAFFIC_CARS (8) recycled seamlessly around the player!
+    // Dense whole-city traffic jam pool (MAX_TRAFFIC_CARS = 28) across ALL major KL corridors!
     // Strict Malaysia Left-Hand Traffic (LHT): Z-road x = roadX + aiDir*L, X-road z = roadZ - aiDir*L
     const L = 2.6;
     this.spawnVehicle('coupe', 3.8, 12, Math.PI, 'none', 'z', -1, L);
@@ -2976,6 +3136,31 @@ export class KLGameEngine {
     this.spawnVehicle('grab', -L, -26, Math.PI, 'civilian', 'z', -1, L);
     this.spawnVehicle('bus', -34, -L, Math.PI / 2, 'civilian', 'x', 1, L);
 
+    // Dense downtown arterial commuters keeping Bukit Bintang, Jalan Sultan Ismail & TRX bumper-to-bumper!
+    const extraTypes: VehicleType[] = ['myvi', 'sedan', 'grab', 'taxi', 'coupe', 'bus', 'coach', 'semi', 'myvi', 'sedan'];
+    const jamSpecs: Array<['x' | 'z', number, number, 1 | -1]> = [
+      // Bukit Bintang (Z = 60) packed both ways
+      ['x', -52, 60 - L, 1], ['x', -10, 60 - L, 1], ['x', 16, 60 - L, 1], ['x', 46, 60 - L, 1],
+      ['x', 54, 60 + L, -1], ['x', 8, 60 + L, -1], ['x', -22, 60 + L, -1],
+      // Jalan Sultan Ismail (Z = 0)
+      ['x', -68, -L, 1], ['x', 18, -L, 1], ['x', 62, L, -1], ['x', -14, L, -1],
+      // Central & TRX arterials (Z = 120, X = 60, X = -60)
+      ['x', -40, 120 - L, 1], ['x', 40, 120 + L, -1],
+      ['z', 60 + L, 24, 1], ['z', 60 - L, 84, -1],
+      ['z', -60 + L, 36, 1], ['z', -60 - L, 92, -1],
+      ['z', 120 + L, 48, 1],
+    ];
+    jamSpecs.forEach(([axis, xOrZ, otherCoord, dir], idx) => {
+      const vt = extraTypes[idx % extraTypes.length];
+      if (axis === 'x') {
+        const yaw = dir === 1 ? Math.PI / 2 : -Math.PI / 2;
+        this.spawnVehicle(vt, xOrZ, otherCoord, yaw, 'civilian', 'x', dir, L);
+      } else {
+        const yaw = dir === 1 ? 0 : Math.PI;
+        this.spawnVehicle(vt, xOrZ, otherCoord, yaw, 'civilian', 'z', dir, L);
+      }
+    });
+
     // Dedicated elevated Highway Commuters cruising AKLEH/MEX/Federal/SPRINT & using T'nG / RFID / SmartTAG toll booths!
     this.spawnHighwayTraffic();
 
@@ -2984,35 +3169,47 @@ export class KLGameEngine {
   }
 
   private spawnHighwayTraffic(): void {
-    const hwTypes: VehicleType[] = ['sedan', 'myvi', 'coupe', 'grab', 'taxi', 'sedan', 'myvi', 'coupe'];
+    // Highways carry Long-Distance Express Coaches & Heavy-Duty Semi Trucks (NOT Rapid KL city buses!)
+    const hwOuterTypes: VehicleType[] = ['coach', 'semi', 'sedan', 'myvi', 'semi', 'grab', 'coach', 'taxi'];
+    const hwFastTypes: VehicleType[] = ['sedan', 'myvi', 'coupe', 'grab', 'taxi', 'sedan', 'coupe', 'myvi'];
     const laneLocalXs: Record<0 | 1 | 2 | 3, number> = { 0: -5.4, 1: -1.9, 2: 1.9, 3: 5.4 };
     let idx = 0;
 
     for (const tol of PLAZA_TOLS) {
       const hw = HIGHWAY_SEGMENTS.find((h) => h.id === tol.highwayId);
       if (!hw) continue;
-      // Spawn 6 cars per expressway (3 per direction, mix of T'nG stop-and-pay & RFID/SmartTAG nonstop lanes!)
-      const lanes: Array<0 | 1 | 2 | 3> = [0, 0, 1, 2, 3, 3];
-      const offsetsFromTol = [-68, -28, -42, -38, -22, -62];
-      lanes.forEach((laneIdx, li) => {
+
+      const placeHwCar = (
+        laneIdx: 0 | 1 | 2 | 3,
+        alongRaw: number,
+        initPhase: VehicleEntity['tollPhase'] = 'cruise',
+        initTimer = 0,
+        initActiveId: string | null = null,
+        initIndicator: IndicatorMode = 'off',
+        isTollLoop = false,
+        typeOverride?: VehicleType,
+      ) => {
         const dirSign: 1 | -1 = laneIdx <= 1 ? -1 : 1;
         const localX = laneLocalXs[laneIdx];
-        const along = tol.pos - dirSign * Math.abs(offsetsFromTol[li]);
+        const along = THREE.MathUtils.clamp(alongRaw, hw.min + 36, hw.max - 36);
         let vx = 0;
         let vz = 0;
         let yaw = 0;
         if (tol.axis === 'z') {
           vx = tol.coord + localX;
-          vz = THREE.MathUtils.clamp(along, hw.min + 30, hw.max - 30);
+          vz = along;
           yaw = dirSign === 1 ? 0 : Math.PI;
         } else {
           // Plaza Tol rotated +90° around Y: local (lx, 0, lz) => world (lz, 0, -lx)
-          vx = THREE.MathUtils.clamp(along, hw.min + 30, hw.max - 30);
+          vx = along;
           vz = tol.coord - localX;
           yaw = dirSign === 1 ? Math.PI / 2 : -Math.PI / 2;
         }
+        const isFastLane = laneIdx === 1 || laneIdx === 2;
+        const pool = isFastLane ? hwFastTypes : hwOuterTypes;
+        const carType = typeOverride ?? pool[idx % pool.length];
         const v = this.spawnVehicle(
-          hwTypes[idx % hwTypes.length],
+          carType,
           vx,
           vz,
           yaw,
@@ -3024,14 +3221,54 @@ export class KLGameEngine {
           true,
         );
         v.highwayId = hw.id;
-        v.hwMinLim = hw.min + 18;
-        v.hwMaxLim = hw.max - 18;
+        v.hwMinLim = hw.min + 22;
+        v.hwMaxLim = hw.max - 22;
         v.hwCoord = hw.coord;
         v.tollLane = laneIdx;
-        v.tollPhase = 'cruise';
-        v.tollTimer = 0;
-        v.tollActiveId = null;
+        v.tollPhase = initPhase;
+        v.tollTimer = initTimer;
+        v.tollActiveId = initActiveId;
+        v.indicator = initIndicator;
+        v.isTollLoop = isTollLoop;
+        v.tollHomePos = tol.pos;
         idx++;
+      };
+
+      // Pool A: 16 continuous Plaza Tol feeder vehicles (4 per lane, independent BOTH directions!)
+      // Lane 0 (T'nG, dir -1): front car stuck NO BALANCE + coach + semi + sedan backed up behind!
+      placeHwCar(0, tol.pos + 7.5, 'stuck_no_money', 14.0, tol.id, 'hazard', true, 'sedan');
+      placeHwCar(0, tol.pos + 21.0, 'approaching', 0, tol.id, 'off', true, 'coach');
+      placeHwCar(0, tol.pos + 37.0, 'approaching', 0, tol.id, 'off', true, 'myvi');
+      placeHwCar(0, tol.pos + 52.0, 'approaching', 0, tol.id, 'off', true, 'semi');
+      // Lane 1 (RFID, dir -1): fast flowing cars triggering auto-open barrier
+      placeHwCar(1, tol.pos + 12.0, 'approaching', 0, tol.id, 'off', true, 'coupe');
+      placeHwCar(1, tol.pos + 38.0, 'approaching', 0, tol.id, 'off', true, 'sedan');
+      placeHwCar(1, tol.pos + 68.0, 'cruise', 0, null, 'off', true, 'myvi');
+      placeHwCar(1, tol.pos + 102.0, 'cruise', 0, null, 'off', true, 'grab');
+      // Lane 2 (SmartTAG, dir +1): fast flowing cars triggering auto-open barrier
+      placeHwCar(2, tol.pos - 14.0, 'approaching', 0, tol.id, 'off', true, 'grab');
+      placeHwCar(2, tol.pos - 42.0, 'approaching', 0, tol.id, 'off', true, 'coupe');
+      placeHwCar(2, tol.pos - 74.0, 'cruise', 0, null, 'off', true, 'sedan');
+      placeHwCar(2, tol.pos - 108.0, 'cruise', 0, null, 'off', true, 'taxi');
+      // Lane 3 (T'nG, dir +1): front car tapping card + semi + coach + myvi backed up behind!
+      placeHwCar(3, tol.pos - 7.5, 'paying', 3.8, tol.id, 'off', true, 'myvi');
+      placeHwCar(3, tol.pos - 22.0, 'approaching', 0, tol.id, 'off', true, 'semi');
+      placeHwCar(3, tol.pos - 39.0, 'approaching', 0, tol.id, 'off', true, 'sedan');
+      placeHwCar(3, tol.pos - 54.0, 'approaching', 0, tol.id, 'off', true, 'coach');
+
+      // Pool B: 8 full-length highway commuters (2 dedicated per lane — 4 going -1, 4 going +1, NEVER U-turning!)
+      const spanMin = hw.min + 70;
+      const spanMax = hw.max - 70;
+      const perLane = 2;
+      ([0, 1, 2, 3] as Array<0 | 1 | 2 | 3>).forEach((laneIdx) => {
+        for (let ci = 0; ci < perLane; ci++) {
+          const frac = (ci + 0.5) / perLane;
+          let along = THREE.MathUtils.lerp(spanMin, spanMax, frac);
+          if (Math.abs(along - tol.pos) < 92) {
+            along = along < tol.pos ? tol.pos - 135 - ci * 12 : tol.pos + 135 + ci * 12;
+          }
+          placeHwCar(laneIdx, along, 'cruise', 0, null, 'off', false);
+        }
       });
     }
   }
@@ -3098,6 +3335,7 @@ export class KLGameEngine {
         undefined,
         undefined,
         parkedColors[i % parkedColors.length],
+        true,
       );
       v.isSideParked = true;
     }
@@ -3270,6 +3508,10 @@ export class KLGameEngine {
   public toggleMute(): void {
     this.sound.setMuted(!this.sound.isMuted());
     this.emitHud();
+  }
+
+  public setRadioPlaying(playing: boolean): void {
+    this.radioPlaying = playing;
   }
 
   public selectWeapon(w: WeaponId): void {
@@ -3466,6 +3708,10 @@ export class KLGameEngine {
     if (landmarkId === 'kl_cny_circuit') {
       this.openRaceMenu();
       return;
+    }
+    if (landmarkId === 'chinese_kampung') {
+      // Warm golden evening sunset lighting so glowing red paper lanterns shine brightly!
+      this.setTimeHour(18.25);
     }
     this.emitHud();
   }
@@ -4035,8 +4281,17 @@ export class KLGameEngine {
     }
   }
 
+  private savePropertyPlots(): void {
+    try {
+      window.localStorage.setItem('klheat_property_plots_v2', JSON.stringify(this.propertyPlots));
+      window.localStorage.setItem('klheat_custom_property', this.propertyPlots[0]?.builtType ?? 'empty');
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   private rebuildPropertyVehicles(): void {
-    // Remove any previously spawned property vehicles
+    // Remove any previously spawned property vehicles across ALL 4 plots
     for (const old of this.propertyVehicles) {
       if (this.activeVehicle === old) {
         this.exitVehicle();
@@ -4046,11 +4301,10 @@ export class KLGameEngine {
       if (idx >= 0) this.vehicles.splice(idx, 1);
     }
     this.propertyVehicles = [];
-
-    const px = CUSTOM_PLOT_POS.x;
-    const pz = CUSTOM_PLOT_POS.z;
+    this.propertyPlotVehicles = PROPERTY_PLOTS.map(() => []);
 
     const addPropCar = (
+      plotIdx: number,
       type: VehicleType,
       x: number,
       y: number,
@@ -4064,66 +4318,153 @@ export class KLGameEngine {
       car.isPropertyCar = true;
       car.rig.group.visible = interiorId === this.insideInterior;
       this.propertyVehicles.push(car);
+      this.propertyPlotVehicles[plotIdx].push(car);
     };
 
-    if (this.customProperty === 'double_storey') {
-      addPropCar('gklass', px - 4.2, 0, pz + 9.2, Math.PI, 0x111827);
-    } else if (this.customProperty === 'bungalow') {
-      addPropCar('escalade', px - 5.5, 0, pz + 8.5, Math.PI, 0x1e293b);
-      addPropCar('artera', px + 5.5, 0, pz + 8.5, Math.PI, 0xdc2626);
-    } else if (this.customProperty === 'condo_pool') {
-      addPropCar('hellcat', px - 5.2, 0, pz + 11.5, Math.PI, 0x7c3aed);
-      addPropCar('artera', px + 5.2, 0, pz + 11.5, Math.PI, 0xf8fafc);
-    } else if (this.customProperty === 'park_tower') {
-      addPropCar('escalade', px - 5.0, 0, pz + 12.2, Math.PI, 0x0f172a);
-      addPropCar('tacoma', px + 5.0, 0, pz + 12.2, Math.PI, 0x14532d);
-      const tRoom = this.ensureInterior('property_park_tower');
-      if (tRoom) {
-        const bays: Array<[VehicleType, number, number, number, number]> = [
-          ['hellcat', -18.2, -11.3, Math.PI / 2, 0xef4444],
-          ['artera', -18.2, -5.9, Math.PI / 2, 0x0ea5e9],
-          ['gklass', -18.2, 4.9, Math.PI / 2, 0x111827],
-          ['s70', 18.2, -11.3, -Math.PI / 2, 0xd4d4d8],
-          ['city', 18.2, -5.9, -Math.PI / 2, 0x1d4ed8],
-          ['myvi_rs', 18.2, 4.9, -Math.PI / 2, 0xfacc15],
-        ];
-        for (const [t, lx, lz, yaw, col] of bays) {
-          addPropCar(t, tRoom.centerX + lx, tRoom.floorY, tRoom.centerZ + lz, yaw, col, 'property_park_tower');
+    this.propertyPlots.forEach((plot, pIdx) => {
+      if (!plot.owned || plot.builtType === 'empty') return;
+      const px = plot.x;
+      const pz = plot.z;
+      if (plot.builtType === 'double_storey') {
+        addPropCar(pIdx, 'gklass', px - 4.2, 0, pz + 9.2, Math.PI, 0x111827);
+      } else if (plot.builtType === 'bungalow') {
+        addPropCar(pIdx, 'escalade', px - 5.5, 0, pz + 8.5, Math.PI, 0x1e293b);
+        addPropCar(pIdx, 'artera', px + 5.5, 0, pz + 8.5, Math.PI, 0xdc2626);
+      } else if (plot.builtType === 'condo_pool') {
+        addPropCar(pIdx, 'hellcat', px - 5.2, 0, pz + 11.5, Math.PI, 0x7c3aed);
+        addPropCar(pIdx, 'artera', px + 5.2, 0, pz + 11.5, Math.PI, 0xf8fafc);
+      } else if (plot.builtType === 'park_tower') {
+        addPropCar(pIdx, 'escalade', px - 5.0, 0, pz + 12.2, Math.PI, 0x0f172a);
+        addPropCar(pIdx, 'tacoma', px + 5.0, 0, pz + 12.2, Math.PI, 0x14532d);
+        if (pIdx === this.activePlotId) {
+          const tRoom = this.ensureInterior('property_park_tower');
+          if (tRoom) {
+            const bays: Array<[VehicleType, number, number, number, number]> = [
+              ['hellcat', -18.2, -11.3, Math.PI / 2, 0xef4444],
+              ['artera', -18.2, -5.9, Math.PI / 2, 0x0ea5e9],
+              ['gklass', -18.2, 4.9, Math.PI / 2, 0x111827],
+              ['s70', 18.2, -11.3, -Math.PI / 2, 0xd4d4d8],
+              ['city', 18.2, -5.9, -Math.PI / 2, 0x1d4ed8],
+              ['myvi_rs', 18.2, 4.9, -Math.PI / 2, 0xfacc15],
+            ];
+            for (const [t, lx, lz, yaw, col] of bays) {
+              addPropCar(pIdx, t, tRoom.centerX + lx, tRoom.floorY, tRoom.centerZ + lz, yaw, col, 'property_park_tower');
+            }
+          }
         }
       }
-    }
+    });
   }
 
   private rebuildPropertyExterior(): void {
-    if (this.propertyExteriorGroup) {
-      this.scene.remove(this.propertyExteriorGroup);
-      this.propertyExteriorGroup.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (mesh.isMesh) {
-          mesh.geometry?.dispose();
-          const mat = mesh.material;
-          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-          else mat?.dispose();
+    // Dispose and rebuild all 4 property plot groups
+    PROPERTY_PLOTS.forEach((pDef, idx) => {
+      const old = this.propertyPlotGroups[idx];
+      if (old) {
+        this.scene.remove(old);
+        old.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.isMesh) {
+            mesh.geometry?.dispose();
+            const mat = mesh.material;
+            if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+            else mat?.dispose();
+          }
+        });
+        this.propertyPlotGroups[idx] = null;
+      }
+      const plot = this.propertyPlots[idx];
+      const ext = buildPropertyExterior(plot.owned ? plot.builtType : 'empty', {
+        lotLabel: `LOT ${idx + 1}`,
+        forSalePrice: plot.owned ? 0 : plot.price,
+        gateOpen: plot.gateOpen,
+      });
+      // Merge static opaque plot geometry while keeping sliding/swing/boom gate nodes animated!
+      const gateSkip = new Set<THREE.Object3D>();
+      const gateAnim = ext.userData.gateAnim as
+        | { kind: 'slide' | 'boom'; node?: THREE.Object3D }
+        | { kind: 'swing'; leaves?: Array<{ node: THREE.Object3D }> }
+        | undefined;
+      if (gateAnim) {
+        if ('node' in gateAnim && gateAnim.node) gateSkip.add(gateAnim.node);
+        if ('leaves' in gateAnim && Array.isArray(gateAnim.leaves)) {
+          for (const lf of gateAnim.leaves) {
+            if (lf?.node) gateSkip.add(lf.node);
+          }
         }
+      }
+      mergeStaticCitySubtree(ext, {
+        skipObject: (o) => gateSkip.has(o),
+        targetParent: ext,
       });
-      this.propertyExteriorGroup = null;
-    }
-    const ext = buildPropertyExterior(this.customProperty);
-    ext.position.set(CUSTOM_PLOT_POS.x, 0, CUSTOM_PLOT_POS.z);
-    this.scene.add(ext);
-    this.propertyExteriorGroup = ext;
-    if (this.propertyPlotBeacon) {
-      const spec = getPropertySpec(this.customProperty);
-      const col = new THREE.Color(spec ? spec.accent : '#fbbf24');
-      this.propertyPlotBeacon.traverse((obj) => {
-        const m = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
-        if (m && m.color) m.color.copy(col);
-      });
-    }
+      disableShadowsRecursively(ext);
+      ext.position.set(pDef.x, 0, pDef.z);
+      this.scene.add(ext);
+      this.propertyPlotGroups[idx] = ext;
+      if (idx === 0) this.propertyExteriorGroup = ext;
+
+      const beacon = this.propertyPlotBeacons[idx];
+      if (beacon) {
+        const spec = getPropertySpec(plot.builtType);
+        const col = new THREE.Color(plot.owned ? (spec ? spec.accent : '#fbbf24') : '#22c55e');
+        beacon.traverse((obj) => {
+          const m = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+          if (m && m.color) m.color.copy(col);
+        });
+      }
+    });
   }
 
-  public openPropertyMenu(): void {
+  public selectPropertyPlot(plotId: number): void {
+    if (plotId < 0 || plotId >= this.propertyPlots.length) return;
+    this.activePlotId = plotId;
+    this.customProperty = this.propertyPlots[plotId].builtType;
+    this.emitHud();
+  }
+
+  public buyPropertyPlot(plotId: number): void {
+    const plot = this.propertyPlots[plotId];
+    if (!plot || plot.owned) return;
+    if (this.cash < plot.price) {
+      this.crimeBanner = `Need RM ${plot.price.toLocaleString()} to buy ${plot.name}!`;
+      this.crimeBannerTimer = 3.0;
+      this.emitHud();
+      return;
+    }
+    this.cash -= plot.price;
+    plot.owned = true;
+    this.activePlotId = plotId;
+    this.customProperty = plot.builtType;
+    this.savePropertyPlots();
+    this.rebuildPropertyExterior();
+    this.crimeBanner = `Purchased ${plot.name}! Press [F] to build your house.`;
+    this.crimeBannerTimer = 3.8;
+    this.emitHud();
+  }
+
+  public togglePropertyGate(plotId?: number): void {
+    const id = plotId ?? this.findNearestPropertyPlotId() ?? this.activePlotId;
+    const plot = this.propertyPlots[id];
+    if (!plot || !plot.owned || plot.builtType === 'empty') {
+      this.crimeBanner = 'Build a house on an owned lot to operate its gate!';
+      this.crimeBannerTimer = 2.4;
+      this.emitHud();
+      return;
+    }
+    plot.gateOpen = !plot.gateOpen;
+    this.savePropertyPlots();
+    this.crimeBanner = `${plot.name} Gate ${plot.gateOpen ? 'OPEN — Drive/Walk In!' : 'CLOSED — Secured'}`;
+    this.crimeBannerTimer = 2.5;
+    this.emitHud();
+  }
+
+  public openPropertyMenu(plotId?: number): void {
     if (this.phase !== 'playing') return;
+    const nearId = plotId ?? this.findNearestPropertyPlotId();
+    if (nearId !== null) {
+      this.activePlotId = nearId;
+      this.customProperty = this.propertyPlots[nearId].builtType;
+    }
     if (document.pointerLockElement) {
       try {
         document.exitPointerLock?.();
@@ -4141,32 +4482,38 @@ export class KLGameEngine {
     this.emitHud();
   }
 
-  public spawnProperty(type: PropertyType): void {
+  public spawnProperty(type: PropertyType, plotId?: number): void {
     this.sound.unlock();
-    this.customProperty = type;
-    try {
-      window.localStorage.setItem('klheat_custom_property', type);
-    } catch {
-      // ignore storage errors
+    const id = plotId ?? this.activePlotId;
+    const plot = this.propertyPlots[id];
+    if (!plot) return;
+    if (!plot.owned) {
+      this.crimeBanner = `Buy ${plot.name} (RM ${plot.price.toLocaleString()}) first!`;
+      this.crimeBannerTimer = 2.8;
+      this.emitHud();
+      return;
     }
-    // If player was inside another property interior, exit cleanly first
+    this.activePlotId = id;
+    plot.builtType = type;
+    plot.gateOpen = false; // start solid/closed; press G or click Open Gate!
+    this.customProperty = type;
+    this.savePropertyPlots();
     if (this.insideInterior && this.insideInterior.startsWith('property_')) {
       this.exitInterior();
     }
     this.rebuildPropertyExterior();
     this.rebuildPropertyVehicles();
-    // Move player just outside the front gate so they can admire the newly spawned property!
     if (!this.insideInterior && !this.ridingTrain) {
-      this.playerX = CUSTOM_PLOT_POS.x;
+      this.playerX = plot.x;
       this.playerY = 0;
-      this.playerZ = CUSTOM_PLOT_POS.z + 25.5;
+      this.playerZ = plot.z + 25.5;
       this.playerYaw = Math.PI;
       this.camYaw = Math.PI;
       this.camPitch = 0.24;
       if (this.activeVehicle) {
-        this.activeVehicle.x = CUSTOM_PLOT_POS.x;
+        this.activeVehicle.x = plot.x;
         this.activeVehicle.y = 0;
-        this.activeVehicle.z = CUSTOM_PLOT_POS.z + 25.5;
+        this.activeVehicle.z = plot.z + 25.5;
         this.activeVehicle.yaw = Math.PI;
         this.activeVehicle.speed = 0;
       } else {
@@ -4175,19 +4522,20 @@ export class KLGameEngine {
       }
     }
     const spec = getPropertySpec(type);
-    this.crimeBanner = spec ? `Built ${spec.name}!` : 'Plot cleared to empty land';
-    this.crimeBannerTimer = 3.0;
+    this.crimeBanner = spec ? `Built ${spec.name} on ${plot.name}! Press [G] for Gate.` : `${plot.name} cleared to empty land`;
+    this.crimeBannerTimer = 3.2;
     this.emitHud();
   }
 
   public clearProperty(): void {
-    this.spawnProperty('empty');
+    this.spawnProperty('empty', this.activePlotId);
   }
 
   public enterCurrentProperty(): void {
-    const spec = getPropertySpec(this.customProperty);
-    if (!spec) {
-      this.crimeBanner = 'Spawn a house on the plot first!';
+    const plot = this.propertyPlots[this.activePlotId];
+    const spec = getPropertySpec(plot?.builtType ?? 'empty');
+    if (!plot || !plot.owned || !spec) {
+      this.crimeBanner = 'Buy this plot & spawn a house first!';
       this.crimeBannerTimer = 2.4;
       this.emitHud();
       return;
@@ -4196,11 +4544,126 @@ export class KLGameEngine {
     this.enterInterior(spec.interiorId);
   }
 
-  private isNearPropertyPlot(): boolean {
-    if (this.insideInterior || this.birdsEye || this.ridingTrain || this.insideStation) return false;
+  private findNearestPropertyPlotId(): number | null {
+    if (this.insideInterior || this.birdsEye || this.ridingTrain || this.insideStation) return null;
     const px = this.activeVehicle ? this.activeVehicle.x : this.playerX;
     const pz = this.activeVehicle ? this.activeVehicle.z : this.playerZ;
-    return Math.hypot(px - CUSTOM_PLOT_DOOR_POS.x, pz - CUSTOM_PLOT_DOOR_POS.z) < 7.8;
+    let bestId: number | null = null;
+    let bestDist = 9.0;
+    for (const pDef of PROPERTY_PLOTS) {
+      const d = Math.hypot(px - pDef.doorX, pz - pDef.doorZ);
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = pDef.id;
+      }
+    }
+    return bestId;
+  }
+
+  private isNearPropertyPlot(): boolean {
+    return this.findNearestPropertyPlotId() !== null;
+  }
+
+  /** Solid collision check for ALL 4 house plots' perimeter walls AND closed motorized gates! */
+  private isBlockedByPropertyWallOrGate(x: number, z: number, pad: number, y = 0): boolean {
+    if (y > 4.0) return false;
+    for (let i = 0; i < PROPERTY_PLOTS.length; i++) {
+      const plot = this.propertyPlots[i];
+      if (!plot.owned || plot.builtType === 'empty') continue;
+      const pDef = PROPERTY_PLOTS[i];
+      const lx = x - pDef.x;
+      const lz = z - pDef.z;
+      const hw = plot.builtType === 'bungalow' ? 22.6 : 19.7;
+      const backZ = plot.builtType === 'bungalow' ? -21.6 : -18.5;
+      const frontZ = plot.builtType === 'bungalow' ? 20.3 : pDef.gateZ;
+      const gateHalfW = plot.builtType === 'bungalow' ? 6.8 : 7.8;
+
+      if (Math.abs(lx) > hw + pad + 1.0 || lz < backZ - pad - 1.0 || lz > frontZ + pad + 1.0) continue;
+
+      // Back wall
+      if (Math.abs(lz - backZ) < 0.6 + pad && Math.abs(lx) <= hw + pad) return true;
+      // Left & right side walls
+      if ((Math.abs(lx + hw) < 0.6 + pad || Math.abs(lx - hw) < 0.6 + pad) && lz >= backZ - pad && lz <= frontZ + pad) return true;
+      // Front wall + solid gate when CLOSED!
+      if (Math.abs(lz - frontZ) < 0.65 + pad && Math.abs(lx) <= hw + pad) {
+        const insideGateSpan = Math.abs(lx) < gateHalfW - pad * 0.35;
+        if (!insideGateSpan) return true; // hit solid front fence wall flanking gate!
+        if (!plot.gateOpen) return true;   // hit SOLID CLOSED GATE!
+      }
+    }
+    // Chinese Kampung (CNY Edition) solid houses, fences & archway pillars
+    if (this.chineseKampung) {
+      const kx = x - CHINESE_KAMPUNG_POS.x;
+      const kz = z - CHINESE_KAMPUNG_POS.z;
+      if (Math.abs(kx) <= CHINESE_KAMPUNG_BOUNDS.halfW + pad + 1 && Math.abs(kz) <= CHINESE_KAMPUNG_BOUNDS.halfD + pad + 1) {
+        for (const box of this.chineseKampung.solidBoxes) {
+          if (y > box.maxY) continue;
+          if (kx > box.minX - pad && kx < box.maxX + pad && kz > box.minZ - pad && kz < box.maxZ + pad) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Fast oriented-box / dual-capsule solid vehicle collision solver (length + width, zero ghosting!) */
+  private resolveSolidVehiclePair(a: VehicleEntity, b: VehicleEntity, pushA: boolean, pushB: boolean): { hit: boolean; relSpd: number; nx: number; nz: number } {
+    if (a === b || a.destroyed || b.destroyed || Math.abs(a.y - b.y) > 2.6) {
+      return { hit: false, relSpd: 0, nx: 0, nz: 0 };
+    }
+    const maxReach = (a.rig.length + b.rig.length) * 0.55 + 1.5;
+    if (Math.abs(a.x - b.x) > maxReach || Math.abs(a.z - b.z) > maxReach) {
+      return { hit: false, relSpd: 0, nx: 0, nz: 0 };
+    }
+
+    // Represent each vehicle with 2 overlapping circles along its body axis for accurate length+width solidity!
+    const faX = Math.sin(a.yaw), faZ = Math.cos(a.yaw);
+    const fbX = Math.sin(b.yaw), fbZ = Math.cos(b.yaw);
+    const rA = Math.max(0.95, a.rig.width * 0.48);
+    const rB = Math.max(0.95, b.rig.width * 0.48);
+    const halfSpanA = Math.max(0.2, a.rig.length * 0.5 - rA);
+    const halfSpanB = Math.max(0.2, b.rig.length * 0.5 - rB);
+    const offsA = a.rig.length > 8 ? [-halfSpanA, 0, halfSpanA] : [-halfSpanA, halfSpanA];
+    const offsB = b.rig.length > 8 ? [-halfSpanB, 0, halfSpanB] : [-halfSpanB, halfSpanB];
+
+    let maxPen = 0;
+    let bestNx = 0;
+    let bestNz = 0;
+    const minDist = rA + rB + 0.12;
+    for (let i = 0; i < offsA.length; i++) {
+      const ax = a.x + faX * offsA[i];
+      const az = a.z + faZ * offsA[i];
+      for (let j = 0; j < offsB.length; j++) {
+        const bx = b.x + fbX * offsB[j];
+        const bz = b.z + fbZ * offsB[j];
+        const dx = bx - ax;
+        const dz = bz - az;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minDist * minDist && dSq > 0.0001) {
+          const d = Math.sqrt(dSq);
+          const pen = minDist - d;
+          if (pen > maxPen) {
+            maxPen = pen;
+            bestNx = dx / d;
+            bestNz = dz / d;
+          }
+        }
+      }
+    }
+    if (maxPen <= 0) return { hit: false, relSpd: 0, nx: 0, nz: 0 };
+
+    const share = pushA && pushB ? 0.5 : 1.0;
+    if (pushA) {
+      a.x -= bestNx * maxPen * share;
+      a.z -= bestNz * maxPen * share;
+    }
+    if (pushB) {
+      b.x += bestNx * maxPen * share;
+      b.z += bestNz * maxPen * share;
+    }
+    const relSpd = Math.abs(a.speed - b.speed * Math.cos(a.yaw - b.yaw));
+    return { hit: true, relSpd, nx: bestNx, nz: bestNz };
   }
 
   public startMission(id: string): void {
@@ -4684,10 +5147,13 @@ export class KLGameEngine {
   private applyTrafficDensity(): void {
     const keepRatio = THREE.MathUtils.clamp(this.trafficSettings.density, 0.15, 1.0);
     let civIdx = 0;
-    const totalCiv = Math.max(1, this.vehicles.filter((v) => v.occupiedBy === 'civilian' && !v.tamanBounds).length);
+    const totalCiv = Math.max(
+      1,
+      this.vehicles.filter((v) => v.occupiedBy === 'civilian' && !v.tamanBounds && !v.isHighway).length,
+    );
     const keepCount = Math.ceil(totalCiv * keepRatio);
     for (const v of this.vehicles) {
-      if (v === this.activeVehicle || v.destroyed || v.occupiedBy !== 'civilian' || v.tamanBounds) {
+      if (v === this.activeVehicle || v.destroyed || v.occupiedBy !== 'civilian' || v.tamanBounds || v.isHighway) {
         v.densityAllowed = !v.destroyed;
         continue;
       }
@@ -4711,14 +5177,30 @@ export class KLGameEngine {
   }
 
   private updateDistanceCulling(): void {
-    const carCull = this.birdsEye ? 480 : 165;
-    const npcCull = this.birdsEye ? 240 : 120;
+    const carCull = this.birdsEye ? 230 : 108;
+    const hwCull = this.birdsEye ? 260 : 155;
+    const npcCull = this.birdsEye ? 140 : 70;
     const carCullSq = carCull * carCull;
+    const hwCullSq = hwCull * hwCull;
     const npcCullSq = npcCull * npcCull;
     const occludedByInterior = !!this.insideInterior || !!this.insideStation;
 
     const px = this.birdsEye ? this.birdsEyePos.x : this.playerX;
     const pz = this.birdsEye ? this.birdsEyePos.z : this.playerZ;
+
+    // Distance-cull custom property plot houses & beacons when far from Ampang Hilir
+    for (let i = 0; i < PROPERTY_PLOTS.length; i++) {
+      const pDef = PROPERTY_PLOTS[i];
+      const plotRange = this.birdsEye ? 280 : 195;
+      const plotVis =
+        !occludedByInterior &&
+        Math.abs(pDef.x - px) < plotRange &&
+        Math.abs(pDef.z - pz) < plotRange;
+      const grp = this.propertyPlotGroups[i];
+      if (grp) grp.visible = plotVis;
+      const bcn = this.propertyPlotBeacons[i];
+      if (bcn) bcn.visible = plotVis;
+    }
 
     let renderedCars = 0;
     for (let i = 0; i < this.vehicles.length; i++) {
@@ -4748,14 +5230,15 @@ export class KLGameEngine {
         v.rig.group.visible = false;
         continue;
       }
-      if (v.occupiedBy === 'police' || v.isRaceAi || this.birdsEye) {
+      if (v.occupiedBy === 'police' || v.isRaceAi) {
         v.rig.group.visible = true;
         renderedCars++;
         continue;
       }
       const dx = v.x - px;
       const dz = v.z - pz;
-      const vis = dx * dx + dz * dz <= carCullSq;
+      const maxSq = v.isHighway ? hwCullSq : carCullSq;
+      const vis = dx * dx + dz * dz <= maxSq;
       v.rig.group.visible = vis;
       if (vis) renderedCars++;
     }
@@ -6038,32 +6521,60 @@ export class KLGameEngine {
             ? boost
               ? 38
               : 29
-            : v.type === 'bus'
+            : v.type === 'semi'
               ? boost
-                ? 24
-                : 19
-              : boost
-                ? 34
-                : 25;
+                ? 25
+                : 19.5
+              : v.type === 'coach'
+                ? boost
+                  ? 28
+                  : 22.5
+                : v.type === 'bus'
+                  ? boost
+                    ? 24
+                    : 19
+                  : boost
+                    ? 34
+                    : 25;
       const maxSpeed = baseMax * tuneMult;
-      const accel = (v.customAccel ?? (v.type === 'coupe' ? 24 : v.type === 'bus' ? 12 : 18)) * tuneMult;
+      const accel = (v.customAccel ?? (v.type === 'coupe' ? 24 : v.type === 'semi' ? 9.5 : v.type === 'coach' ? 11.5 : v.type === 'bus' ? 12 : 18)) * tuneMult;
 
-      if (fwdInput > 0) {
-        v.speed = Math.min(maxSpeed, v.speed + accel * (boost ? 1.35 : 1) * dt);
-      } else if (fwdInput < 0) {
-        v.speed = Math.max(-13, v.speed - accel * 1.15 * dt);
+      // Smooth progressive throttle, braking & speed-sensitive steering controls!
+      const rawThrottle = fwdInput;
+      this.driveThrottleSmooth = THREE.MathUtils.damp(this.driveThrottleSmooth, rawThrottle, rawThrottle === 0 ? 7.5 : 5.8, dt);
+      this.driveSteerSmooth = THREE.MathUtils.damp(this.driveSteerSmooth, sideInput, Math.abs(sideInput) > 0.01 ? 8.2 : 10.5, dt);
+
+      if (this.driveThrottleSmooth > 0.04) {
+        const power = this.driveThrottleSmooth * (boost ? 1.32 : 1.0);
+        v.speed = THREE.MathUtils.clamp(v.speed + accel * power * dt, -13, maxSpeed);
+      } else if (this.driveThrottleSmooth < -0.04) {
+        if (v.speed > 1.2) {
+          // Smooth progressive braking before engaging reverse
+          v.speed = THREE.MathUtils.damp(v.speed, 0, 5.2, dt);
+        } else {
+          v.speed = Math.max(-13, v.speed + accel * 0.95 * this.driveThrottleSmooth * dt);
+        }
       } else {
-        v.speed = THREE.MathUtils.damp(v.speed, 0, handbrake ? 5.5 : 1.7, dt);
+        v.speed = THREE.MathUtils.damp(v.speed, 0, handbrake ? 5.8 : 1.85, dt);
       }
       if (handbrake) {
-        v.speed = THREE.MathUtils.damp(v.speed, 0, 4.2, dt);
+        v.speed = THREE.MathUtils.damp(v.speed, 0, 4.6, dt);
       }
 
-      const steerFactor = Math.min(1, Math.abs(v.speed) / 7);
+      const speedAbs = Math.abs(v.speed);
+      const lowSpeedGain = Math.min(1, speedAbs / 6.5);
+      const highSpeedCalm = 1.0 / (1.0 + Math.max(0, speedAbs - 14) * 0.022);
       const dirSign = v.speed >= 0 ? 1 : -1;
-      const turnSpeed = handbrake ? (v.customTurnRate ?? 2.15) * 1.32 : v.customTurnRate ?? 2.15;
-      v.yaw -= sideInput * turnSpeed * steerFactor * dirSign * dt;
-      v.steerAngle = THREE.MathUtils.damp(v.steerAngle, -sideInput * 0.4, 12, dt);
+      const baseTurn = v.customTurnRate ?? 2.05;
+      const turnSpeed = (handbrake ? baseTurn * 1.28 : baseTurn) * highSpeedCalm;
+      v.yaw -= this.driveSteerSmooth * turnSpeed * lowSpeedGain * dirSign * dt;
+      v.steerAngle = THREE.MathUtils.damp(v.steerAngle, -this.driveSteerSmooth * 0.38 * highSpeedCalm, 10, dt);
+
+      // Subtle chassis roll & pitch for realistic suspension weight transfer!
+      const targetRoll = THREE.MathUtils.clamp(-this.driveSteerSmooth * Math.min(1, speedAbs / 18) * 0.055, -0.065, 0.065);
+      const targetPitch = THREE.MathUtils.clamp(-this.driveThrottleSmooth * 0.028 + (handbrake && speedAbs > 3 ? 0.045 : 0), -0.035, 0.05);
+      this.driveBodyRoll = THREE.MathUtils.damp(this.driveBodyRoll, targetRoll, 7.5, dt);
+      this.driveBodyPitch = THREE.MathUtils.damp(this.driveBodyPitch, targetPitch, 7.5, dt);
 
       const nextX = v.x + Math.sin(v.yaw) * v.speed * dt;
       const nextZ = v.z + Math.cos(v.yaw) * v.speed * dt;
@@ -6093,8 +6604,14 @@ export class KLGameEngine {
         }
       }
 
+      // Solid Property Plot perimeter walls & CLOSED house gates!
+      if (!carRoom && !blocked && this.isBlockedByPropertyWallOrGate(nextX, nextZ, Math.max(1.2, v.rig.width * 0.55), v.y)) {
+        blocked = true;
+        v.speed *= -0.22;
+      }
+
       // Building collisions (skip when driving inside an isolated parking interior!)
-      if (!carRoom) for (const b of this.buildings) {
+      if (!carRoom && !blocked) for (const b of this.buildings) {
         if (b.state === 'destroyed') continue;
         if (
           Math.abs(nextX - b.def.x) < b.def.w * 0.5 + 1.8 &&
@@ -6115,39 +6632,32 @@ export class KLGameEngine {
         }
       }
 
-      // Vehicle-to-vehicle collisions (softbody deformation + 10-crash rule for both cars!)
-      if (!v.destroyed) {
-        for (const other of this.vehicles) {
-          if (other === v || other.destroyed || Math.abs(other.y - v.y) > 2.6) continue;
-          const dx = other.x - nextX;
-          const dz = other.z - nextZ;
-          const minDist = (v.rig.width + other.rig.width) * 0.65 + 0.55;
-          const d = Math.hypot(dx, dz);
-          if (d < minDist && d > 0.01) {
-            const nx = dx / d;
-            const nz = dz / d;
-            const relSpd = Math.abs(v.speed - other.speed * (Math.cos(v.yaw - other.yaw)));
-            const push = (minDist - d) * 0.55;
-            other.x += nx * push;
-            other.z += nz * push;
-            v.speed *= 0.45;
-            if (relSpd > 6.0 || Math.abs(v.speed) > 4.5) {
-              const contactX = (v.x + other.x) * 0.5;
-              const contactZ = (v.z + other.z) * 0.5;
-              const impactPower = Math.max(relSpd, Math.abs(v.speed) * 1.4);
-              this.registerVehicleCrash(v, contactX, v.y + 0.7, contactZ, impactPower, true);
-              this.registerVehicleCrash(other, contactX, other.y + 0.7, contactZ, impactPower, true);
-              other.speed = (v.speed >= 0 ? 1 : -1) * Math.min(8, impactPower * 0.45);
-            }
-            blocked = true;
-            break;
-          }
-        }
-      }
-
       if (!blocked && !v.destroyed) {
         v.x = nextX;
         v.z = nextZ;
+      }
+
+      // SOLID oriented-box vehicle-to-vehicle collisions (full length + width, zero ghosting!)
+      if (!v.destroyed) {
+        for (const other of this.vehicles) {
+          if (other === v || other.destroyed) continue;
+          const pushOther = !other.isSideParked;
+          const res = this.resolveSolidVehiclePair(v, other, true, pushOther);
+          if (res.hit) {
+            const impactSpd = Math.abs(v.speed);
+            if (res.relSpd > 5.5 || impactSpd > 4.2) {
+              const contactX = (v.x + other.x) * 0.5;
+              const contactZ = (v.z + other.z) * 0.5;
+              const impactPower = Math.max(res.relSpd, impactSpd * 1.25);
+              this.registerVehicleCrash(v, contactX, v.y + 0.7, contactZ, impactPower, true);
+              this.registerVehicleCrash(other, contactX, other.y + 0.7, contactZ, impactPower, true);
+              if (pushOther) {
+                other.speed = (v.speed >= 0 ? 1 : -1) * Math.min(8, impactPower * 0.42);
+              }
+            }
+            v.speed *= 0.35;
+          }
+        }
       }
 
       // Smoothly follow elevated highway ramps & decks (or flat interior parking floor)!
@@ -6205,10 +6715,11 @@ export class KLGameEngine {
         this.lastRumbleBarKey = '';
       }
 
-      // Auto-align chase camera smoothly behind vehicle when driving
-      if (!this.isDraggingLook && !this.pointerLocked && Math.abs(v.speed) > 2.5) {
+      // Auto-align chase camera smoothly behind vehicle when driving (no snapping!)
+      if (!this.isDraggingLook && !this.pointerLocked && Math.abs(v.speed) > 1.8) {
         const diff = Math.atan2(Math.sin(v.yaw - this.camYaw), Math.cos(v.yaw - this.camYaw));
-        this.camYaw += diff * Math.min(1, dt * 3.8);
+        const followRate = Math.min(5.2, 2.2 + Math.abs(v.speed) * 0.11);
+        this.camYaw += diff * (1 - Math.exp(-followRate * dt));
       }
 
       // Ram NPCs with car!
@@ -6263,10 +6774,29 @@ export class KLGameEngine {
             Math.abs(nextX) < lim &&
             Math.abs(nextZ) < lim &&
             !this.pointInsideBuilding(nextX, nextZ, 0.75) &&
-            !this.insideLake(nextX, nextZ)
+            !this.insideLake(nextX, nextZ) &&
+            !this.isBlockedByPropertyWallOrGate(nextX, nextZ, 0.75, this.playerY)
           ) {
-            this.playerX = nextX;
-            this.playerZ = nextZ;
+            let hitCar = false;
+            for (let ci = 0; ci < this.vehicles.length; ci++) {
+              const c = this.vehicles[ci];
+              if (c.destroyed || !c.rig.group.visible || Math.abs(c.y - this.playerY) > 2.0) continue;
+              const dx = nextX - c.x;
+              const dz = nextZ - c.z;
+              const maxD = c.rig.length * 0.55 + 1.0;
+              if (Math.abs(dx) > maxD || Math.abs(dz) > maxD) continue;
+              const sY = Math.sin(c.yaw), cY = Math.cos(c.yaw);
+              const localZ = dx * sY + dz * cY;
+              const localX = dx * cY - dz * sY;
+              if (Math.abs(localX) < c.rig.width * 0.5 + 0.52 && Math.abs(localZ) < c.rig.length * 0.5 + 0.52) {
+                hitCar = true;
+                break;
+              }
+            }
+            if (!hitCar) {
+              this.playerX = nextX;
+              this.playerZ = nextZ;
+            }
           }
         }
         const targetYaw = Math.atan2(mx, mz);
@@ -6429,10 +6959,13 @@ export class KLGameEngine {
       !this.ridingTrain
     ) {
       const targetPoliceCars = Math.min(3, this.wantedStars + 1);
-      const activePoliceCars = this.vehicles.filter((v) => v.type === 'police' && !v.destroyed && v.occupiedBy !== 'player').length;
-      const trafficPoolCount = this.vehicles.filter(
-        (v) => !v.isPropertyCar && !v.isRaceAi && !v.isSideParked && !v.interiorId,
-      ).length;
+      let activePoliceCars = 0;
+      let trafficPoolCount = 0;
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const vc = this.vehicles[i];
+        if (vc.type === 'police' && !vc.destroyed && vc.occupiedBy !== 'player') activePoliceCars++;
+        if (!vc.isPropertyCar && !vc.isRaceAi && !vc.isSideParked && !vc.interiorId) trafficPoolCount++;
+      }
       this.policeSpawnTimer -= dt;
       if (activePoliceCars < targetPoliceCars && trafficPoolCount < MAX_TRAFFIC_CARS && this.policeSpawnTimer <= 0) {
         this.policeSpawnTimer = Math.max(2.2, 6.5 - this.wantedStars * 0.8);
@@ -6466,7 +6999,7 @@ export class KLGameEngine {
         }
       }
 
-      if (v.destroyed || !v.rig.group.visible) continue;
+      if (v.destroyed || (!v.rig.group.visible && !v.isHighway)) continue;
       const prevYaw = v.yaw;
       const dPlayerPre = Math.abs(v.x - this.playerX) + Math.abs(v.z - this.playerZ);
 
@@ -6536,28 +7069,27 @@ export class KLGameEngine {
             !v.isHighway &&
             Math.hypot(v.x - KL_FOOTBALL_FIELD_POS.x, v.z - 0) < 110;
           const isJamZone =
-            (!v.isHighway && Math.abs(v.z - 60) < 42 && Math.abs(v.x) < 110) || isNyeJamZone;
+            (!v.isHighway && Math.abs(v.x) < 220 && Math.abs(v.z) < 220) || isNyeJamZone;
           const baseCruise = v.isHighway
             ? isNyeActive
-              ? 12.5
-              : 22
+              ? 8.5
+              : 13.5
             : isJamMode && isJamZone
               ? isNyeJamZone
-                ? 1.5
-                : 2.2
+                ? 1.4
+                : 2.8
               : isLightMode
                 ? 13.5
                 : v.type === 'coupe'
-                  ? 12.5
+                  ? 11.5
                   : v.type === 'bus'
-                    ? 7.8
-                    : 9.6;
+                    ? 7.2
+                    : 8.6;
           const maxCruise = baseCruise * this.trafficSettings.speedMultiplier;
 
-          // Bumper-to-bumper traffic jam detection (looks directly ahead in lane; skip far non-highway cars)
+          // Bumper-to-bumper traffic jam detection (skip off-screen cruising highway cars for silky FPS!)
           let blockedAhead = false;
-          if (dPlayerPre < 145 || v.isHighway) {
-            const safeGap = v.type === 'bus' ? 10.5 : 7.8;
+          if (v.rig.group.visible && dPlayerPre < 130) {
             const fx = Math.sin(v.yaw);
             const fz = Math.cos(v.yaw);
 
@@ -6565,9 +7097,9 @@ export class KLGameEngine {
               const other = this.vehicles[j];
               if (other === v || !other.rig.group.visible) continue;
               const dx = other.x - v.x;
-              if (dx > 16 || dx < -16) continue;
+              if (dx > 24 || dx < -24) continue;
               const dz = other.z - v.z;
-              if (dz > 16 || dz < -16) continue;
+              if (dz > 24 || dz < -24) continue;
               if (Math.abs(other.y - v.y) > 3.2) continue;
               // Ignore opposite-direction moving traffic so oncoming lanes never jam or collide
               if (!other.isSideParked) {
@@ -6576,8 +7108,9 @@ export class KLGameEngine {
               }
               const ahead = dx * fx + dz * fz;
               const lateral = Math.abs(-dx * fz + dz * fx);
-              const minLat = other.isSideParked ? 1.35 : 2.5;
-              if (ahead > 0.5 && ahead < safeGap + (other.type === 'bus' ? 3.5 : 0) && lateral < minLat) {
+              const minLat = other.isSideParked ? 1.35 : 2.55;
+              const safeGap = (v.rig.length + other.rig.length) * 0.5 + 3.6;
+              if (ahead > 0.5 && ahead < safeGap && lateral < minLat) {
                 blockedAhead = true;
                 break;
               }
@@ -6615,20 +7148,21 @@ export class KLGameEngine {
                   v.indicator = 'off';
                 }
 
-                // Trigger payment state right at the toll booth!
-                if (approachDist > 1.5 && approachDist < 58) {
+                // Trigger payment state right at the toll booth (offset stop distance for long coaches & semi trucks!)
+                const stopOff = Math.max(0, (v.rig.length - 4.8) * 0.5);
+                if (approachDist > 1.5 && approachDist < 58 + stopOff) {
                   if (laneMode === 'tng') {
                     tollSlow = true;
-                    if (v.tollPhase === 'approaching' && approachDist <= 8.2) {
-                      // Random ~24% insufficient balance causes a genuine Malaysian toll jam!
-                      const noMoney = Math.random() < 0.24;
+                    if (v.tollPhase === 'approaching' && approachDist <= 8.2 + stopOff) {
+                      // Random ~42% insufficient balance causes an authentic Malaysian T'nG toll jam!
+                      const noMoney = Math.random() < 0.42;
                       if (noMoney) {
                         v.tollPhase = 'stuck_no_money';
-                        v.tollTimer = 8.5 + Math.random() * 4.0;
+                        v.tollTimer = 10.5 + Math.random() * 4.5;
                         v.indicator = 'hazard';
                       } else {
                         v.tollPhase = 'paying';
-                        v.tollTimer = 2.4 + Math.random() * 1.4;
+                        v.tollTimer = 3.0 + Math.random() * 1.6;
                       }
                     }
                     if (v.tollPhase === 'paying') {
@@ -6649,7 +7183,7 @@ export class KLGameEngine {
                           this.sound.playHorn();
                         }
                       }
-                    } else if (v.tollPhase === 'approaching' && approachDist < 8.5) {
+                    } else if (v.tollPhase === 'approaching' && approachDist < 8.5 + stopOff) {
                       tollStop = true;
                     }
                   } else {
@@ -6700,16 +7234,32 @@ export class KLGameEngine {
             v.z += v.aiDir * v.speed * dt;
             const minLim = v.hwMinLim ?? -594;
             const maxLim = v.hwMaxLim ?? 594;
-            let flipped = false;
-            if (v.z > maxLim) { v.aiDir = -1; flipped = true; }
-            if (v.z < minLim) { v.aiDir = 1; flipped = true; }
-            // Keep ground traffic on X = 0 out of KLCC Park & Lake Symphony Fountain
+            // Wrap seamlessly in the SAME direction & lane — NEVER U-turn onto the opposite carriageway!
+            if (v.aiDir === 1 && v.z > maxLim) {
+              v.z = minLim + 8;
+              v.tollActiveId = null;
+              v.tollPhase = 'cruise';
+              v.indicator = 'off';
+            } else if (v.aiDir === -1 && v.z < minLim) {
+              v.z = maxLim - 8;
+              v.tollActiveId = null;
+              v.tollPhase = 'cruise';
+              v.indicator = 'off';
+            }
+            // Keep ground traffic on X = 0 clear of KLCC Park & Lake Symphony Fountain while preserving direction
             if (!v.isHighway && Math.abs(v.x) < 9) {
-              if (v.z > -60 && v.z < -50 && v.aiDir === -1) { v.aiDir = 1; flipped = true; }
-              if (v.z <= -60 && v.z > -128 && v.aiDir === 1) { v.aiDir = -1; flipped = true; }
+              if (v.z > -128 && v.z < -50) {
+                v.z = v.aiDir === -1 ? -130 : -48;
+              }
+            }
+            // Keep city AI traffic from cutting through the peaceful Chinese Kampung (CNY Edition) lanes
+            if (!v.isHighway && Math.abs(v.x - CHINESE_KAMPUNG_POS.x) < 12) {
+              if (v.z > CHINESE_KAMPUNG_BOUNDS.minZ - 2 && v.z < CHINESE_KAMPUNG_BOUNDS.maxZ + 2) {
+                v.z = v.aiDir === -1 ? CHINESE_KAMPUNG_BOUNDS.minZ - 4 : CHINESE_KAMPUNG_BOUNDS.maxZ + 4;
+              }
             }
             v.yaw = v.aiDir === 1 ? 0 : Math.PI;
-            // Strict Malaysia LHT lane keeping & opposite-lane U-turn snapping (prevents head-on accidents!)
+            // Strict Malaysia LHT lane keeping
             if (!v.isHighway) {
               let bestX = ROAD_COORDS_X[0];
               let bestD = Infinity;
@@ -6718,23 +7268,31 @@ export class KLGameEngine {
                 if (d < bestD) { bestD = d; bestX = ROAD_COORDS_X[k]; }
               }
               const targetX = bestX + v.aiDir * laneL;
-              if (flipped) v.x = targetX;
-              else if (Math.abs(v.x - targetX) < 6.5) v.x = THREE.MathUtils.damp(v.x, targetX, 3.2, dt);
-            } else if (flipped) {
-              if (v.tollLane !== undefined) v.tollLane = (v.tollLane === 0 ? 3 : v.tollLane === 3 ? 0 : v.tollLane === 1 ? 2 : 1) as 0 | 1 | 2 | 3;
-              v.x = v.hwCoord !== undefined ? v.hwCoord + (v.tollLane !== undefined ? ({ 0: -5.4, 1: -1.9, 2: 1.9, 3: 5.4 }[v.tollLane]) : v.aiDir * laneL) : v.x + v.aiDir * laneL * 2;
-              v.tollActiveId = null;
-              v.tollPhase = 'cruise';
+              if (Math.abs(v.x - targetX) < 6.5) v.x = THREE.MathUtils.damp(v.x, targetX, 3.2, dt);
             }
           } else {
             v.x += v.aiDir * v.speed * dt;
             const minLim = v.hwMinLim ?? -594;
             const maxLim = v.hwMaxLim ?? 594;
-            let flipped = false;
-            if (v.x > maxLim) { v.aiDir = -1; flipped = true; }
-            if (v.x < minLim) { v.aiDir = 1; flipped = true; }
+            // Wrap seamlessly in the SAME direction & lane — NEVER U-turn onto the opposite carriageway!
+            if (v.aiDir === 1 && v.x > maxLim) {
+              v.x = minLim + 8;
+              v.tollActiveId = null;
+              v.tollPhase = 'cruise';
+              v.indicator = 'off';
+            } else if (v.aiDir === -1 && v.x < minLim) {
+              v.x = maxLim - 8;
+              v.tollActiveId = null;
+              v.tollPhase = 'cruise';
+              v.indicator = 'off';
+            }
+            if (!v.isHighway && Math.abs(v.z - CHINESE_KAMPUNG_POS.z) < 12) {
+              if (v.x > CHINESE_KAMPUNG_BOUNDS.minX - 2 && v.x < CHINESE_KAMPUNG_BOUNDS.maxX + 2) {
+                v.x = v.aiDir === -1 ? CHINESE_KAMPUNG_BOUNDS.minX - 4 : CHINESE_KAMPUNG_BOUNDS.maxX + 4;
+              }
+            }
             v.yaw = v.aiDir === 1 ? Math.PI / 2 : -Math.PI / 2;
-            // Strict Malaysia LHT lane keeping & opposite-lane U-turn snapping (prevents head-on accidents!)
+            // Strict Malaysia LHT lane keeping
             if (!v.isHighway) {
               let bestZ = ROAD_COORDS_Z[0];
               let bestD = Infinity;
@@ -6743,13 +7301,39 @@ export class KLGameEngine {
                 if (d < bestD) { bestD = d; bestZ = ROAD_COORDS_Z[k]; }
               }
               const targetZ = bestZ - v.aiDir * laneL;
-              if (flipped) v.z = targetZ;
-              else if (Math.abs(v.z - targetZ) < 6.5) v.z = THREE.MathUtils.damp(v.z, targetZ, 3.2, dt);
-            } else if (flipped) {
-              if (v.tollLane !== undefined) v.tollLane = (v.tollLane === 0 ? 3 : v.tollLane === 3 ? 0 : v.tollLane === 1 ? 2 : 1) as 0 | 1 | 2 | 3;
-              v.z = v.hwCoord !== undefined ? v.hwCoord - (v.tollLane !== undefined ? ({ 0: -5.4, 1: -1.9, 2: 1.9, 3: 5.4 }[v.tollLane]) : v.aiDir * laneL) : v.z - v.aiDir * laneL * 2;
-              v.tollActiveId = null;
-              v.tollPhase = 'cruise';
+              if (Math.abs(v.z - targetZ) < 6.5) v.z = THREE.MathUtils.damp(v.z, targetZ, 3.2, dt);
+            }
+          }
+
+          // Keep continuous Plaza Tol feeder queues looping seamlessly back upstream so tolls stay busy 24/7!
+          if (v.isHighway && v.isTollLoop && v.tollHomePos !== undefined && v.tollLane !== undefined) {
+            const alongNow = v.aiAxis === 'x' ? v.x : v.z;
+            const pastDist = (v.tollHomePos - alongNow) * v.aiDir;
+            if (pastDist < -130) {
+              const targetAlong = THREE.MathUtils.clamp(
+                v.tollHomePos - v.aiDir * (120 + Math.random() * 28),
+                (v.hwMinLim ?? -760) + 12,
+                (v.hwMaxLim ?? 760) - 12,
+              );
+              const nextX = v.aiAxis === 'x' ? targetAlong : v.x;
+              const nextZ = v.aiAxis === 'z' ? targetAlong : v.z;
+              const distP = Math.hypot(nextX - this.playerX, nextZ - this.playerZ);
+              const spaceClear = !this.vehicles.some((o) => {
+                if (o === v || !o.isHighway) return false;
+                const dAlong = v.aiAxis === 'x' ? Math.abs(o.x - nextX) : Math.abs(o.z - nextZ);
+                const dAcross = v.aiAxis === 'x' ? Math.abs(o.z - nextZ) : Math.abs(o.x - nextX);
+                const reqGap = Math.max(9.5, (v.rig.length + o.rig.length) * 0.5 + 3.0);
+                return dAcross < 2.8 && dAlong < reqGap;
+              });
+              if (distP > 40 && spaceClear) {
+                if (v.aiAxis === 'x') v.x = targetAlong;
+                else v.z = targetAlong;
+                v.tollActiveId = null;
+                v.tollPhase = 'cruise';
+                v.tollTimer = 0;
+                v.indicator = 'off';
+                v.speed = Math.min(v.speed, 11);
+              }
             }
           }
 
@@ -6843,11 +7427,13 @@ export class KLGameEngine {
         }
       }
 
-      // Update visual rig transform (with suspension jolt over Malaysian bonggol & highway rumble strips)
+      // Update visual rig transform only when visible (keeps offscreen highway/toll queues simulating at zero GPU cost!)
+      if (!v.rig.group.visible) continue;
       const bumpY = v === this.activeVehicle ? this.vehicleBumpOffsetY : 0;
-      const bumpPitch = v === this.activeVehicle ? this.vehicleBumpPitch : 0;
+      const bumpPitch = v === this.activeVehicle ? this.vehicleBumpPitch + this.driveBodyPitch : 0;
+      const bodyRoll = v === this.activeVehicle ? this.driveBodyRoll : 0;
       v.rig.group.position.set(v.x, v.y + bumpY, v.z);
-      v.rig.group.rotation.set(bumpPitch, v.yaw, 0, 'YXZ');
+      v.rig.group.rotation.set(bumpPitch, v.yaw, bodyRoll, 'YXZ');
 
       // Derive visible front-wheel steering angle for turning AI & police cars
       if (v !== this.activeVehicle && v.occupiedBy !== 'none' && dt > 0.0001) {
@@ -6857,7 +7443,7 @@ export class KLGameEngine {
       }
 
       // Fast distance cull for detailed per-vehicle lights, steering & wheel spin (major FPS boost!)
-      if (dPlayerPre < 130 || v === this.activeVehicle || v.occupiedBy === 'police') {
+      if (dPlayerPre < 72 || v === this.activeVehicle || v.occupiedBy === 'police') {
         const tlEm = v.braking ? 2.6 : 0.55;
         for (let k = 0; k < v.rig.taillights.length; k++) {
           (v.rig.taillights[k].material as THREE.MeshStandardMaterial).emissiveIntensity = tlEm;
@@ -6866,7 +7452,9 @@ export class KLGameEngine {
         const rightOn = (v.indicator === 'right' || v.indicator === 'hazard') && this.signalBlinkOn;
         v.rig.leftSigMat.emissiveIntensity = leftOn ? 3.2 : 0.04;
         v.rig.rightSigMat.emissiveIntensity = rightOn ? 3.2 : 0.04;
-        v.rig.steeringWheel.rotation.z = -v.steerAngle * 2.6;
+        if (v === this.activeVehicle) {
+          v.rig.steeringWheel.rotation.z = -v.steerAngle * 2.6;
+        }
 
         const wheelSpin = (v.speed * dt) / 0.36;
         for (let k = 0; k < v.rig.wheels.length; k++) {
@@ -6874,6 +7462,30 @@ export class KLGameEngine {
           w.rotation.order = 'YXZ';
           w.rotation.x += wheelSpin;
           if (k < 2) w.rotation.y = v.steerAngle;
+        }
+      }
+    }
+
+    // Lightweight AI-vs-AI solid separation (throttled every 2nd frame within 48m for crisp 50-60 FPS!)
+    this.aiSolidTick = !this.aiSolidTick;
+    if (this.aiSolidTick && !this.insideInterior && !this.insideStation) {
+      const activeList: VehicleEntity[] = [];
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const v = this.vehicles[i];
+        if (v.destroyed || v.isSideParked || !v.rig.group.visible || v === this.activeVehicle) continue;
+        if (Math.abs(v.x - this.playerX) < 48 && Math.abs(v.z - this.playerZ) < 48) {
+          activeList.push(v);
+        }
+      }
+      for (let i = 0; i < activeList.length; i++) {
+        const a = activeList[i];
+        for (let j = i + 1; j < activeList.length; j++) {
+          const b = activeList[j];
+          const res = this.resolveSolidVehiclePair(a, b, true, true);
+          if (res.hit) {
+            a.speed *= 0.82;
+            b.speed *= 0.82;
+          }
         }
       }
     }
@@ -6921,7 +7533,15 @@ export class KLGameEngine {
     this.hornCooldown = Math.max(0, this.hornCooldown - dt);
     const sirenInt = this.wantedStars > 0 && nearestSirenDist < 95 ? Math.max(0.12, 1 - nearestSirenDist / 95) : 0;
     const speedRatio = this.activeVehicle ? Math.abs(this.activeVehicle.speed) / 34 : 0;
-    this.sound.updateContinuous(dt, !!this.activeVehicle && this.phase === 'playing' && !this.paused, speedRatio, this.phase === 'playing' && !this.paused ? sirenInt : 0);
+    const activePlay = this.phase === 'playing' && !this.paused;
+    this.sound.updateContinuous(
+      dt,
+      !!this.activeVehicle && activePlay,
+      speedRatio,
+      activePlay ? sirenInt : 0,
+      this.radioPlaying,
+      activePlay,
+    );
   }
 
   private updatePlazaTols(dt: number, time: number): void {
@@ -7272,6 +7892,36 @@ export class KLGameEngine {
       b.ring.position.y = 0.25 + Math.sin(t * 2.2 + idx) * 0.12;
     });
 
+    // Animate lively crowds outside nearby major KL shopping malls (throttled to ~10 Hz inside mallEvents)
+    if (this.mallEvents && !this.insideInterior && !this.insideStation) {
+      this.mallEvents.update(t, this.playerX, this.playerZ);
+    }
+
+    // Smoothly animate solid gates (sliding, twin swing, boom arm) on ALL 4 property plots!
+    for (let i = 0; i < this.propertyPlotGroups.length; i++) {
+      const grp = this.propertyPlotGroups[i];
+      const plot = this.propertyPlots[i];
+      if (!grp || !plot) continue;
+      const anim = grp.userData.gateAnim as
+        | { kind: 'slide'; node: THREE.Group; closedX: number; openX: number }
+        | { kind: 'swing'; leaves: Array<{ node: THREE.Group; sign: number }> }
+        | { kind: 'boom'; node: THREE.Group }
+        | undefined;
+      if (!anim) continue;
+      if (anim.kind === 'slide') {
+        const targetX = plot.gateOpen ? anim.openX : anim.closedX;
+        anim.node.position.x = THREE.MathUtils.damp(anim.node.position.x, targetX, 5.5, dt);
+      } else if (anim.kind === 'swing') {
+        for (const leaf of anim.leaves) {
+          const targetRot = plot.gateOpen ? leaf.sign * 1.18 : 0;
+          leaf.node.rotation.y = THREE.MathUtils.damp(leaf.node.rotation.y, targetRot, 5.5, dt);
+        }
+      } else if (anim.kind === 'boom') {
+        const targetRot = plot.gateOpen ? 1.32 : 0;
+        anim.node.rotation.z = THREE.MathUtils.damp(anim.node.rotation.z, targetRot, 6.5, dt);
+      }
+    }
+
     // Animate CNY Midnight Fireworks over Petronas Twin Towers & Merdeka 118
     const inEnclosedSpace = !!this.insideInterior || !!this.insideStation || !!this.ridingTrain?.underground;
     const allowFireworkAudio = this.phase === 'playing' && !this.sound.isMuted() && !inEnclosedSpace;
@@ -7285,9 +7935,10 @@ export class KLGameEngine {
       allowFireworkAudio,
     );
 
-    // Update River of Life flow, Masjid Jamek lighting & KL Football Field NYE 2027 Countdown!
+    // Update River of Life flow, Masjid Jamek lighting & KL Football Field CNY 2027 Festival!
     const nightFactor = this.timeOfDay === 'night' ? 1 : this.timeOfDay === 'sunset' ? 0.45 : 0;
     this.klLandmarks?.update(t, nightFactor);
+    this.chineseKampung?.update(t, nightFactor);
     if (this.nyeEvent) {
       const nyeRes = this.nyeEvent.update(
         dt,
@@ -7300,13 +7951,7 @@ export class KLGameEngine {
         allowFireworkAudio,
       );
       this.nyeHudState = nyeRes.hud;
-      if (nyeRes.justHitMidnight) {
-        this.fireworks.triggerSalvo(this.camera.position, this.sound, allowFireworkAudio);
-        this.crimeBanner = 'WELCOME TO 2027! Fireworks erupting over KL Football Field!';
-        this.crimeBannerTimer = 6.0;
-      }
-
-      // Outdoor NYE Bazaar Food & Boutique stall shopping proximity check!
+      // Outdoor CNY Bazaar Food & Souvenir stall shopping proximity check!
       if (!this.insideInterior && !this.activeVehicle && !this.insideStation) {
         const hitStall = nyeRes.hud.active
           ? this.nyeEvent.findNearbyStall(this.playerX, this.playerZ)
@@ -7950,10 +8595,14 @@ export class KLGameEngine {
         ? `Press F to descend to ${stPortal.name}`
         : `Press F to ride train from ${stPortal.name}`;
     } else if (this.isNearPropertyPlot()) {
-      const propSpec = getPropertySpec(this.customProperty);
-      enterPrompt = propSpec
-        ? `Press F to Enter or Change ${propSpec.name}`
-        : 'Press F to Spawn a House on My Plot';
+      const nearId = this.findNearestPropertyPlotId() ?? this.activePlotId;
+      const plot = this.propertyPlots[nearId];
+      const propSpec = getPropertySpec(plot.builtType);
+      enterPrompt = !plot.owned
+        ? `Press F to Buy ${plot.name} (RM ${plot.price.toLocaleString()})`
+        : propSpec
+          ? `Press F: ${propSpec.name} · Press G: ${plot.gateOpen ? 'Close' : 'Open'} Gate`
+          : `Press F to Spawn a House on ${plot.name}`;
     } else if (portal) {
       enterPrompt =
         this.activeVehicle && portal.id === 'pavilion_parking'
@@ -8050,6 +8699,8 @@ export class KLGameEngine {
       showroomState: this.showroomState ? { ...this.showroomState } : null,
       customProperty: this.customProperty,
       propertyMenuOpen: this.propertyMenuOpen,
+      propertyPlots: this.propertyPlots.map((p) => ({ ...p })),
+      activePlotId: this.activePlotId,
       raceState: this.raceStatus
         ? {
             status: this.raceStatus,
@@ -8314,6 +8965,10 @@ export class KLGameEngine {
       this.cycleTimeOfDay();
     } else if (e.code === 'KeyH' && this.activeVehicle) {
       this.sound.playHorn();
+    } else if (e.code === 'KeyG') {
+      if (this.isNearPropertyPlot() || this.propertyMenuOpen) {
+        this.togglePropertyGate();
+      }
     } else if (e.code === 'KeyM') {
       this.toggleMute();
     }

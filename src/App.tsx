@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CityMapModal } from './components/CityMapModal';
 import { DealershipModal } from './components/DealershipModal';
 import { GameHud } from './components/GameHud';
@@ -120,6 +120,8 @@ const INITIAL_HUD: HudSnapshot = {
   bustedReason: null,
   showroomState: null,
   customProperty: 'empty',
+  propertyPlots: [],
+  activePlotId: 0,
   propertyMenuOpen: false,
   raceState: null,
   activeParkingMall: null,
@@ -220,19 +222,24 @@ export default function App() {
         e.preventDefault();
         setMapOpen((prev) => !prev);
       } else if (hud.phase === 'playing' && e.code === 'KeyG') {
-        setGarageOpen((prev) => !prev);
+        if (!hud.propertyMenuOpen && !hud.enterPrompt?.includes('[G]')) {
+          setGarageOpen((prev) => !prev);
+        }
       } else if (hud.phase === 'playing' && e.code === 'KeyO') {
         setSettingsOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [hud.phase, hud.propertyMenuOpen, hud.shopMenuOpen, mapOpen, garageOpen, settingsOpen]);
+  }, [hud.phase, hud.propertyMenuOpen, hud.shopMenuOpen, hud.enterPrompt, mapOpen, garageOpen, settingsOpen]);
 
   const handlePlay = () => engineRef.current?.startGame();
   const handleRespawn = () => engineRef.current?.respawn();
   const handleSelectWeapon = (w: WeaponId) => engineRef.current?.selectWeapon(w);
   const handleToggleMute = () => engineRef.current?.toggleMute();
+  const handleRadioPlayingChange = useCallback((playing: boolean) => {
+    engineRef.current?.setRadioPlaying(playing);
+  }, []);
   const handleSetWeather = (w: WeatherType) => engineRef.current?.setWeather(w);
   const handleToggleTimelapse = () => engineRef.current?.toggleTimelapse();
   const handleSetTimelapseSpeed = (spd: number) => engineRef.current?.setTimelapseSpeed(spd);
@@ -285,7 +292,11 @@ export default function App() {
     engineRef.current?.selectShowroomPlateStyle(style);
   const handleBuyShowroomFree = () => engineRef.current?.buyShowroomVehicleFree();
   const handleExitShowroom = () => engineRef.current?.exitShowroom();
-  const handleSpawnProperty = (type: PropertyType) => engineRef.current?.spawnProperty(type);
+  const handleSpawnProperty = (type: PropertyType, plotId?: number) =>
+    engineRef.current?.spawnProperty(type, plotId);
+  const handleSelectPlot = (plotId: number) => engineRef.current?.selectPropertyPlot(plotId);
+  const handleBuyPlot = (plotId: number) => engineRef.current?.buyPropertyPlot(plotId);
+  const handleToggleGate = (plotId?: number) => engineRef.current?.togglePropertyGate(plotId);
   const handleEnterProperty = () => engineRef.current?.enterCurrentProperty();
   const handleClearProperty = () => engineRef.current?.clearProperty();
   const handleClosePropertyMenu = () => engineRef.current?.closePropertyMenu();
@@ -482,6 +493,12 @@ export default function App() {
       {hud.propertyMenuOpen && hud.phase === 'playing' && !hud.showroomState && (
         <PropertyPlotModal
           activeProperty={hud.customProperty}
+          propertyPlots={hud.propertyPlots}
+          activePlotId={hud.activePlotId}
+          cash={hud.cash}
+          onSelectPlot={handleSelectPlot}
+          onBuyPlot={handleBuyPlot}
+          onToggleGate={handleToggleGate}
           onSpawn={handleSpawnProperty}
           onEnterInside={handleEnterProperty}
           onClear={handleClearProperty}
@@ -505,6 +522,7 @@ export default function App() {
         active={hud.phase === 'playing'}
         muted={hud.muted}
         onToggleMute={handleToggleMute}
+        onPlayingChange={handleRadioPlayingChange}
         inVehicle={hud.inVehicle}
         vehicleName={hud.vehicleName}
       />
