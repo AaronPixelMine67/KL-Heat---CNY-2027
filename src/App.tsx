@@ -3,7 +3,8 @@ import { CityMapModal } from './components/CityMapModal';
 import { DealershipModal } from './components/DealershipModal';
 import { GameHud } from './components/GameHud';
 import { MenuBar } from './components/MenuBar';
-import { MobileControls } from './components/MobileControls';
+import { MobileControls, type MobileTouchInputPatch, type TouchControlsMode } from './components/MobileControls';
+import { PhoneGpsWidget } from './components/PhoneGpsWidget';
 import { PropertyPlotModal } from './components/PropertyPlotModal';
 import { RaceHud } from './components/RaceHud';
 import { SettingsModal } from './components/SettingsModal';
@@ -61,6 +62,7 @@ const INITIAL_HUD: HudSnapshot = {
   vehicleBlinkOn: false,
   vehicleTuning: null,
   speedKmh: 0,
+  gear: 1,
   nearbyVehiclePrompt: null,
   timeOfDay: 'sunset',
   timeHour: 17.75,
@@ -70,6 +72,7 @@ const INITIAL_HUD: HudSnapshot = {
   fireworksEnabled: true,
   fireworksActive: false,
   muted: false,
+  masterVolume: 0.85,
   pointerLocked: false,
   district: 'Golden Triangle · KL',
   trafficMode: 'jam',
@@ -79,7 +82,9 @@ const INITIAL_HUD: HudSnapshot = {
     pedestrianDensity: 1.0,
     policeEnabled: true,
     undergroundParkingTraffic: true,
+    highwayOverride: 'auto',
   },
+  highwayTraffic: null,
   graphicsSettings: {
     quality: 'low',
     pixelRatio: 1.0,
@@ -146,7 +151,55 @@ export default function App() {
   const [mapOpen, setMapOpen] = useState(false);
   const [garageOpen, setGarageOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [phoneOpen, setPhoneOpen] = useState(false);
+  const [phoneDockedMin, setPhoneDockedMin] = useState(false);
+  const [touchMode, setTouchMode] = useState<TouchControlsMode>(() => {
+    try {
+      const saved = localStorage.getItem('kl_touch_mode');
+      if (saved === 'auto' || saved === 'on' || saved === 'off') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'auto';
+  });
+  const [touchLookSensitivity, setTouchLookSensitivity] = useState<number>(() => {
+    try {
+      const saved = parseFloat(localStorage.getItem('kl_touch_sens') ?? '');
+      if (Number.isFinite(saved) && saved >= 0.5 && saved <= 2.0) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 1.0;
+  });
+  const [touchControlsActive, setTouchControlsActive] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  const prevInVehicleRef = useRef(false);
+
+  const handleSetTouchMode = useCallback((m: TouchControlsMode) => {
+    setTouchMode(m);
+    try {
+      localStorage.setItem('kl_touch_mode', m);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleSetTouchLookSensitivity = useCallback((v: number) => {
+    setTouchLookSensitivity(v);
+    try {
+      localStorage.setItem('kl_touch_sens', String(v));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Auto-dock Smartphone live GPS whenever player enters a vehicle
+  useEffect(() => {
+    if (hud.inVehicle && !prevInVehicleRef.current) {
+      setPhoneDockedMin(false);
+    }
+    prevInVehicleRef.current = hud.inVehicle;
+  }, [hud.inVehicle]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -213,6 +266,7 @@ export default function App() {
         if (settingsOpen) setSettingsOpen(false);
         if (mapOpen) setMapOpen(false);
         if (garageOpen) setGarageOpen(false);
+        if (phoneOpen) setPhoneOpen(false);
         if (hud.propertyMenuOpen) engineRef.current?.closePropertyMenu();
         if (hud.shopMenuOpen) engineRef.current?.closeShopMenu();
         return;
@@ -227,16 +281,20 @@ export default function App() {
         }
       } else if (hud.phase === 'playing' && e.code === 'KeyO') {
         setSettingsOpen((prev) => !prev);
+      } else if (hud.phase === 'playing' && e.code === 'KeyP') {
+        setPhoneDockedMin(false);
+        setPhoneOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [hud.phase, hud.propertyMenuOpen, hud.shopMenuOpen, hud.enterPrompt, mapOpen, garageOpen, settingsOpen]);
+  }, [hud.phase, hud.propertyMenuOpen, hud.shopMenuOpen, hud.enterPrompt, mapOpen, garageOpen, settingsOpen, phoneOpen]);
 
   const handlePlay = () => engineRef.current?.startGame();
   const handleRespawn = () => engineRef.current?.respawn();
   const handleSelectWeapon = (w: WeaponId) => engineRef.current?.selectWeapon(w);
   const handleToggleMute = () => engineRef.current?.toggleMute();
+  const handleSetMasterVolume = (vol: number) => engineRef.current?.setMasterVolume(vol);
   const handleRadioPlayingChange = useCallback((playing: boolean) => {
     engineRef.current?.setRadioPlaying(playing);
   }, []);
@@ -305,10 +363,19 @@ export default function App() {
   const handleStartRace = (mode: 'ai' | 'solo', carId: PrototypeVehicleType) =>
     engineRef.current?.startRace(mode, carId);
   const handleExitRace = () => engineRef.current?.exitRace();
-  const handleTouchInput = (
-    patch: Partial<{ gas: boolean; brake: boolean; left: boolean; right: boolean; nitro: boolean }>,
-  ) => engineRef.current?.setTouchInput(patch);
-  const handleTouchInteract = () => engineRef.current?.triggerInteract();
+  const handleTouchInput = useCallback((patch: MobileTouchInputPatch) => {
+    engineRef.current?.setTouchInput(patch);
+  }, []);
+  const handleTouchLookDelta = useCallback((dx: number, dy: number, sens: number) => {
+    engineRef.current?.addTouchLookDelta(dx, dy, sens);
+  }, []);
+  const handleTouchLookActive = useCallback((active: boolean) => {
+    engineRef.current?.setTouchLooking(active);
+  }, []);
+  const handleTouchInteract = useCallback(() => engineRef.current?.triggerInteract(), []);
+  const handleTouchSecondaryInteract = useCallback(() => engineRef.current?.triggerSecondaryInteract(), []);
+  const handleTouchJump = useCallback(() => engineRef.current?.triggerJump(), []);
+  const handleTouchHorn = useCallback(() => engineRef.current?.triggerHorn(), []);
   const handleToggleShop = () => engineRef.current?.toggleShopMenu();
   const handleBuyShopItem = (itemId: string) => engineRef.current?.buyShopItem(itemId);
   const handleCloseShop = () => engineRef.current?.closeShopMenu();
@@ -415,8 +482,36 @@ export default function App() {
               onSetIndicator={handleSetIndicator}
               onToggleGarage={() => setGarageOpen((prev) => !prev)}
               onToggleShop={handleToggleShop}
+              onTogglePhone={() => {
+                setPhoneDockedMin(false);
+                setPhoneOpen((prev) => !prev);
+              }}
+              phoneOpen={phoneOpen}
               onJumpToNyeCountdown={handleJumpToNyeCountdown}
               onTriggerNyeMidnight={handleTriggerNyeMidnight}
+            />
+          )}
+          {hud.phase === 'playing' && !hud.showroomState && !hud.propertyMenuOpen && hud.raceState?.status !== 'menu' && (
+            <PhoneGpsWidget
+              hud={hud}
+              radarRef={radarRef}
+              phoneOpen={phoneOpen}
+              dockedMinimized={phoneDockedMin}
+              onTogglePhoneOpen={() => setPhoneOpen((prev) => !prev)}
+              onClosePhone={() => setPhoneOpen(false)}
+              onSetDockedMinimized={setPhoneDockedMin}
+              onUpdateTraffic={handleUpdateTraffic}
+              onSetTimeHour={handleSetTimeHour}
+              onSetMasterVolume={handleSetMasterVolume}
+              onToggleMute={handleToggleMute}
+              onSetGraphicsQuality={handleSetGraphicsQuality}
+              onUpdateGraphics={handleUpdateGraphics}
+              onTeleport={handleTeleport}
+              touchMode={touchMode}
+              touchLookSensitivity={touchLookSensitivity}
+              touchControlsActive={touchControlsActive}
+              onSetTouchMode={handleSetTouchMode}
+              onSetTouchLookSensitivity={handleSetTouchLookSensitivity}
             />
           )}
         </>
@@ -549,11 +644,24 @@ export default function App() {
         />
       )}
 
-      {/* Mobile Touch Controls + Portrait Rotate-to-Landscape Prompt */}
+      {/* Full Multi-Touch Mobile Controls + Free 360° Camera Drag + Portrait Prompt */}
       <MobileControls
         hud={hud}
+        mode={touchMode}
+        lookSensitivity={touchLookSensitivity}
+        phoneOpen={phoneOpen}
         onInputChange={handleTouchInput}
+        onLookDelta={handleTouchLookDelta}
+        onLookActiveChange={handleTouchLookActive}
         onInteract={handleTouchInteract}
+        onSecondaryInteract={handleTouchSecondaryInteract}
+        onJump={handleTouchJump}
+        onHorn={handleTouchHorn}
+        onTogglePhone={() => {
+          setPhoneDockedMin(false);
+          setPhoneOpen((prev) => !prev);
+        }}
+        onTouchEnabledChange={setTouchControlsActive}
       />
     </div>
   );

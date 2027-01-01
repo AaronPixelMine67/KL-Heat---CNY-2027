@@ -501,6 +501,7 @@ export class CNYFireworksShow {
     camPos: THREE.Vector3,
     sound: SoundEngine,
     allowAudio: boolean,
+    allowFlashLights = true,
   ): boolean {
     const isNightWindow = timeHour >= 18.0 || timeHour < 5.0;
     const isMidnightFinale = timeHour >= 23.4 || timeHour < 0.6;
@@ -592,9 +593,14 @@ export class CNYFireworksShow {
       }
     }
 
-    // Decay crown flash lights (Petronas, Merdeka 118 & active mall rooftop)
+    // Decay crown flash lights (disabled completely on Low graphics preset to save light passes)
     for (let i = 0; i < this.flashes.length; i++) {
       const f = this.flashes[i];
+      if (!allowFlashLights) {
+        f.intensity = 0;
+        f.light.visible = false;
+        continue;
+      }
       if (f.intensity > 0.05) {
         f.intensity = Math.max(0, f.intensity - dt * 6.5);
         f.light.intensity = f.intensity;

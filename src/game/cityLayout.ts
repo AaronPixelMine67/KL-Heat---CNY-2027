@@ -45,16 +45,141 @@ export const KL_FOOTBALL_FIELD_POS = { x: 330, z: 30 };
 export const KL_FIELD_BOUNDS = { minX: 306, maxX: 354, minZ: 6, maxZ: 54 };
 // Kuen Cheng High School (吉隆坡坤成中学) — Jalan Syed Putra corridor near Mid Valley & Brickfields
 export const KUEN_CHENG_POS = { x: -450, z: 90 };
-// Chinese Kampung (CNY Edition) — Traditional Malaysian Chinese New Village (Kampung Baru) on east side
-export const CHINESE_KAMPUNG_POS = { x: 480, z: 120 };
-export const CHINESE_KAMPUNG_BOUNDS = {
-  minX: 426,
-  maxX: 534,
-  minZ: 66,
-  maxZ: 174,
-  halfW: 54,
-  halfD: 54,
+// Pahang Region: Full Bandar Raub Town Centre (west) + Raub CNY Kampung Baru (east, 20 enterable houses)
+export const RAUB_TOWN_POS = { x: 4070, z: 0 };
+export const RAUB_TOWN_BOUNDS = {
+  minX: 3820,
+  maxX: 4320,
+  minZ: -172,
+  maxZ: 172,
+  halfW: 250,
+  halfD: 172,
 };
+export const RAUB_ROUNDABOUT_POS = { x: 3938, z: 0 };
+export const RAUB_TEMPLE_POS = { x: 4088, z: -56 };
+export const CHINESE_KAMPUNG_POS = { x: 4220, z: 0 };
+export const CHINESE_KAMPUNG_BOUNDS = {
+  minX: 4138,
+  maxX: 4302,
+  minZ: -70,
+  maxZ: 70,
+  halfW: 82,
+  halfD: 70,
+};
+
+/** 3D Karak Highway (E8) centerline: [x, y, z] — sweeping S-curves & uphill/downhill mountain grades from KL (600) to Bentong/Karak (3180). */
+export const KARAK_HIGHWAY_PTS_3D: Array<[number, number, number]> = [
+  [600, 0.0, 0],      // East KL Ring Road exit
+  [720, 0.0, 0],      // Gombak Toll Plaza (start of Balik Kampung jam)
+  [920, 4.5, -56],    // Long uphill sweeping left curve (slow lorries climbing)
+  [1160, 10.5, 48],   // Wide S-curve climbing Titiwangsa foothills
+  [1390, 15.0, -18],  // Genting Sempah Twin-Bore Tunnel west portal
+  [1630, 15.0, -38],  // Tunnel midpoint (~480m long dimly-lit tunnel!)
+  [1870, 15.0, -28],  // Genting Sempah Twin-Bore Tunnel east portal
+  [1995, 15.5, -14],  // Genting Sempah R&R Rest Area (right after tunnel exit)
+  [2190, 19.5, 58],   // Genting Highlands turnoff sweeping climb (Exit 803)
+  [2420, 22.0, -48],  // Bukit Tinggi cool misty mountain ridge S-curve
+  [2670, 15.0, -96],  // Sweeping mountain descent toward Pahang valley
+  [2920, 7.0, 22],    // Broad S-curve approaching Karak / Bentong
+  [3090, 1.5, 0],     // Karak / Bentong Toll Plaza (Exit 810)
+  [3180, 0.0, 0],     // Transition onto Federal Route 8 trunk road
+];
+
+/** 2D projection of Karak Highway (E8) for minimap & regional map rendering. */
+export const KARAK_HIGHWAY_PTS: Array<[number, number]> = KARAK_HIGHWAY_PTS_3D.map(([x, , z]) => [x, z]);
+
+/** Winding 2-lane Federal Route 8 trunk road lined with palm oil plantations, durian stalls & kampung shops (3180 -> 3820). */
+export const RAUB_RURAL_ROAD_PTS: Array<[number, number]> = [
+  [3180, 0],
+  [3310, 42],
+  [3460, -38],
+  [3620, 30],
+  [3745, -10],
+  [3824, 0],
+];
+
+// Fast pre-sampled lookup polyline for exact real-time Karak E8 elevation (y) & road clearance checks
+const _karakSamples: Array<{ x: number; y: number; z: number }> = (() => {
+  const out: Array<{ x: number; y: number; z: number }> = [];
+  const pts = KARAK_HIGHWAY_PTS_3D;
+  const sub = 12;
+  const catmull = (p0: number, p1: number, p2: number, p3: number, t: number) => {
+    const t2 = t * t;
+    const t3 = t2 * t;
+    return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+  };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[Math.max(0, i - 1)];
+    const b = pts[i];
+    const c = pts[i + 1];
+    const d = pts[Math.min(pts.length - 1, i + 2)];
+    for (let s = 0; s < sub; s++) {
+      const t = s / sub;
+      out.push({
+        x: catmull(a[0], b[0], c[0], d[0], t),
+        y: Math.max(0, catmull(a[1], b[1], c[1], d[1], t)),
+        z: catmull(a[2], b[2], c[2], d[2], t),
+      });
+    }
+  }
+  const last = pts[pts.length - 1];
+  out.push({ x: last[0], y: last[1], z: last[2] });
+  return out;
+})();
+
+/** Fast O(N) terrain elevation query for the Karak Highway (E8) road deck & Genting Sempah R&R apron. */
+export function getKarakElevationAt(x: number, z: number): number | null {
+  if (x < 595 || x > 3195) return null;
+  let bestDistSq = Infinity;
+  let bestY = 0;
+  for (let i = 0; i < _karakSamples.length - 1; i++) {
+    const a = _karakSamples[i];
+    const b = _karakSamples[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lenSq = dx * dx + dz * dz || 1;
+    let t = ((x - a.x) * dx + (z - a.z) * dz) / lenSq;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const px = a.x + dx * t;
+    const pz = a.z + dz * t;
+    const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestY = a.y + (b.y - a.y) * t;
+    }
+  }
+  // Road width 16.4m (half 8.2m) plus generous verge/R&R apron clearance
+  if (bestDistSq <= 32 * 32) return bestY;
+  return null;
+}
+
+export const KARAK_LANDMARKS = [
+  { id: 'gombak_toll', name: 'Gombak Toll Plaza', short: 'Gombak Toll', x: 720, z: 0, color: '#ef4444' },
+  { id: 'sempah_tunnel', name: 'Genting Sempah Tunnel', short: 'Sempah Tunnel', x: 1630, z: -38, color: '#facc15' },
+  { id: 'sempah_rnr', name: 'Genting Sempah R&R', short: 'Sempah R&R', x: 1995, z: -14, color: '#fb923c' },
+  { id: 'genting_turnoff', name: 'Genting Highlands / Bukit Tinggi', short: 'Genting · Bkt Tinggi', x: 2305, z: 12, color: '#38bdf8' },
+  { id: 'bentong_exit', name: 'Karak / Bentong Toll', short: 'Bentong / Karak', x: 3090, z: 0, color: '#22c55e' },
+  { id: 'route_8', name: 'Federal Route 8 (Durian Stalls)', short: 'Route 8', x: 3490, z: -18, color: '#a3e635' },
+  { id: 'raub_town', name: 'Bandar Raub Town Centre', short: 'Raub Town', x: 3938, z: 0, color: '#f59e0b' },
+  { id: 'raub_kampung', name: 'Raub (CNY Kampung)', short: 'CNY Kampung', x: 4220, z: 0, color: '#dc2626' },
+] as const;
+
+export const GENTING_MIST_X_RANGE = { min: 2050, max: 2630 } as const;
+
+/** Returns true if world (x, z) lies inside Karak Highway (E8), Federal Route 8, or the full Raub Town + CNY Kampung zone. */
+export function isInsidePahangHighwayCorridor(x: number, z: number): boolean {
+  if (x >= 594 && x <= 3835 && z >= -240 && z <= 220) return true;
+  if (
+    x >= RAUB_TOWN_BOUNDS.minX - 10 &&
+    x <= RAUB_TOWN_BOUNDS.maxX + 10 &&
+    z >= RAUB_TOWN_BOUNDS.minZ - 10 &&
+    z <= RAUB_TOWN_BOUNDS.maxZ + 10
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export const KLCC_PARK_BOUNDS = { minX: -50, maxX: 50, minZ: -110, maxZ: -69 };
 export const KLCC_LAKE_BOUNDS = { minX: -32, maxX: 32, minZ: -102, maxZ: -80 };
@@ -512,6 +637,15 @@ export function getGroundHeightAt(x: number, z: number, currentY = 0): number {
     }
   }
 
+  if (x >= 595 && x <= 3195) {
+    const kY = getKarakElevationAt(x, z);
+    if (kY !== null) bestY = Math.max(bestY, kY);
+  }
+  // Slightly elevated Raub Chinese Temple corner courtyard terrace
+  if (Math.abs(x - RAUB_TEMPLE_POS.x) <= 22 && Math.abs(z - RAUB_TEMPLE_POS.z) <= 18) {
+    bestY = Math.max(bestY, 0.9);
+  }
+
   return bestY;
 }
 
@@ -550,7 +684,15 @@ export const LANDMARK_DESTINATIONS: LandmarkDestination[] = [
   { id: 'masjid_jamek', name: 'Masjid Jamek KL', district: 'River of Life Confluence', x: MASJID_JAMEK_POS.x + 28, y: 0, z: MASJID_JAMEK_POS.z, yaw: -Math.PI / 2, color: '#f59e0b', group: 'landmark' },
   { id: 'river_klang', name: 'Sungai Klang Riverwalk', district: 'Waterfront Bridges & Blue Pool', x: 0, y: 0, z: KL_RIVER_SOUTH_Z - 14, yaw: 0, color: '#0ea5e9', group: 'landmark' },
   { id: 'kl_cny_circuit', name: 'KL CNY Circuit', district: 'Prototype Race Track · AI / Solo', x: -20, y: 0, z: -612, yaw: Math.PI / 2, color: '#ef4444', group: 'landmark' },
-  { id: 'chinese_kampung', name: 'Chinese Kampung (CNY)', district: 'Kampung Baru · Lanterns & Reunion', x: CHINESE_KAMPUNG_POS.x - 42, y: 0, z: CHINESE_KAMPUNG_POS.z, yaw: Math.PI / 2, color: '#dc2626', group: 'landmark' },
+  { id: 'gombak_toll', name: 'Gombak Toll Plaza (E8)', district: 'Karak Highway · Balik Kampung Jam', x: 675, y: 0, z: -6.35, yaw: Math.PI / 2, color: '#ef4444', group: 'highway' },
+  { id: 'sempah_tunnel', name: 'Genting Sempah Tunnel', district: 'E8 Long Twin-Bore Tunnel', x: 1365, y: 15, z: -20, yaw: Math.PI / 2, color: '#facc15', group: 'highway' },
+  { id: 'sempah_rnr', name: 'Genting Sempah R&R', district: 'E8 Mountain Rest Area', x: 1995, y: 15.5, z: -26, yaw: Math.PI / 2, color: '#fb923c', group: 'highway' },
+  { id: 'genting_turnoff', name: 'Genting Highlands / Bukit Tinggi', district: 'E8 Misty Mountain Curves', x: 2180, y: 19.5, z: 52, yaw: Math.PI / 2, color: '#38bdf8', group: 'highway' },
+  { id: 'bentong_exit', name: 'Karak / Bentong Toll (E8)', district: 'Exit 810 · Federal Route 8', x: 3048, y: 2.5, z: -6.35, yaw: Math.PI / 2, color: '#22c55e', group: 'highway' },
+  { id: 'route_8', name: 'Federal Route 8', district: 'Oil Palms & Durian Stalls', x: 3455, y: 0, z: -36, yaw: Math.PI / 2, color: '#a3e635', group: 'highway' },
+  { id: 'raub_town', name: 'Bandar Raub Town Centre', district: 'Pahang · Clock Tower & Shophouses', x: RAUB_ROUNDABOUT_POS.x - 24, y: 0, z: 0, yaw: Math.PI / 2, color: '#f59e0b', group: 'landmark' },
+  { id: 'chinese_kampung', name: 'Raub (CNY Kampung)', district: 'Pahang · 20 Houses & Celebrations', x: CHINESE_KAMPUNG_POS.x - 66, y: 0, z: CHINESE_KAMPUNG_POS.z, yaw: Math.PI / 2, color: '#dc2626', group: 'landmark' },
+  { id: 'kampung_temple', name: 'Raub Chinese Temple', district: 'Pahang · Elevated Corner Plot', x: RAUB_TEMPLE_POS.x, y: 0, z: RAUB_TEMPLE_POS.z + 24, yaw: Math.PI, color: '#f59e0b', group: 'landmark' },
   { id: 'ttdi', name: 'Taman TTDI', district: 'Perumahan Terrace', x: -242, y: 0, z: -280, yaw: -Math.PI / 2, color: '#34d399', group: 'taman' },
   { id: 'hartamas', name: 'Taman Sri Hartamas', district: 'Gated Bungalows', x: 242, y: 0, z: -280, yaw: Math.PI / 2, color: '#2dd4bf', group: 'taman' },
   { id: 'cheras', name: 'Taman Midah Cheras', district: 'Perumahan Suburb', x: 242, y: 0, z: 280, yaw: Math.PI / 2, color: '#fb7185', group: 'taman' },
@@ -572,13 +714,48 @@ export function getDistrictName(x: number, z: number): string {
   if (Math.hypot(x - FIRE_STATION_POS.x, z - FIRE_STATION_POS.z) < 24) return 'Balai Bomba & Penyelamat';
   if (Math.hypot(x - SCHOOL_POS.x, z - SCHOOL_POS.z) < 26) return 'SMK Bukit Bintang · School Zone';
   if (Math.hypot(x - KUEN_CHENG_POS.x, z - KUEN_CHENG_POS.z) < 30) return 'Kuen Cheng High School · 坤成中学';
+  if (Math.hypot(x - RAUB_TEMPLE_POS.x, z - RAUB_TEMPLE_POS.z) < 28) {
+    return 'Raub Chinese Temple · Pahang';
+  }
   if (
     x >= CHINESE_KAMPUNG_BOUNDS.minX - 6 &&
     x <= CHINESE_KAMPUNG_BOUNDS.maxX + 6 &&
     z >= CHINESE_KAMPUNG_BOUNDS.minZ - 6 &&
     z <= CHINESE_KAMPUNG_BOUNDS.maxZ + 6
   ) {
-    return 'Chinese Kampung · CNY Edition';
+    return 'Raub · CNY Kampung Baru (Pahang)';
+  }
+  if (Math.hypot(x - RAUB_ROUNDABOUT_POS.x, z - RAUB_ROUNDABOUT_POS.z) < 26) {
+    return 'Raub Clock Tower · Bandar Raub';
+  }
+  if (
+    x >= RAUB_TOWN_BOUNDS.minX - 6 &&
+    x <= RAUB_TOWN_BOUNDS.maxX + 6 &&
+    z >= RAUB_TOWN_BOUNDS.minZ - 6 &&
+    z <= RAUB_TOWN_BOUNDS.maxZ + 6
+  ) {
+    return 'Bandar Raub Town Centre · Pahang';
+  }
+  if (x > 3180 && x < 3824 && Math.abs(z) < 120) {
+    return 'Federal Route 8 · Pahang';
+  }
+  if (x >= 2990 && x <= 3180 && Math.abs(z) < 110) {
+    return 'Karak / Bentong Toll · E8';
+  }
+  if (x >= GENTING_MIST_X_RANGE.min && x <= GENTING_MIST_X_RANGE.max && Math.abs(z) < 160) {
+    return 'Genting Highlands / Bukit Tinggi · E8';
+  }
+  if (x >= 1880 && x <= 2070 && Math.abs(z + 20) < 95) {
+    return 'Genting Sempah R&R · E8';
+  }
+  if (x >= 1375 && x < 1880 && Math.abs(z + 32) < 95) {
+    return 'Genting Sempah Tunnel · E8';
+  }
+  if (x >= 605 && x <= 795 && Math.abs(z) < 75) {
+    return 'Gombak Toll Plaza · E8';
+  }
+  if (x > 605 && x <= 3180 && Math.abs(z) < 220) {
+    return 'Karak Highway · E8 (Pahang)';
   }
   if (Math.hypot(x - OPRUS_SHOWROOM_POS.x, z - OPRUS_SHOWROOM_POS.z) < 26) return 'Oprus Showroom · Luxury Motors';
   if (Math.hypot(x - RAHMAH_AUTO_POS.x, z - RAHMAH_AUTO_POS.z) < 26) return 'Rahmah Auto · KL Sentral';
@@ -835,13 +1012,6 @@ export function createCityBuildings(): BuildingDef[] {
     for (const t of TAMAN_SUBURBS) {
       if (Math.abs(cx - t.centerX) < t.width * 0.5 + 22 && Math.abs(cz - t.centerZ) < t.depth * 0.5 + 22) return true;
     }
-    // Keep Chinese Kampung (CNY Edition) village compound clear of high-rises
-    if (
-      Math.abs(cx - CHINESE_KAMPUNG_POS.x) < CHINESE_KAMPUNG_BOUNDS.halfW + 24 &&
-      Math.abs(cz - CHINESE_KAMPUNG_POS.z) < CHINESE_KAMPUNG_BOUNDS.halfD + 24
-    ) {
-      return true;
-    }
     // Keep hero landmarks & civic venues clear
     for (const [rx, rz, rad] of reservedCenters) {
       if (Math.hypot(cx - rx, cz - rz) < rad + 18) return true;
@@ -943,7 +1113,7 @@ export function createCityBuildings(): BuildingDef[] {
     // East outer skyline (x = 655, clear of roads/highways/South Riverwalk)
     [655, -390, 32, 30, 118, 'glass_blue'],
     [655, -145, 34, 30, 146, 'glass_teal'],
-    [655, 115, 30, 34, 116, 'glass_bronze'],
+    [655, -55, 30, 34, 116, 'glass_bronze'],
     [655, 290, 32, 30, 128, 'glass_blue'],
     // South outer skyline (z = 655, clear of x = 0 outbound road & MEX/SPRINT)
     [335, 655, 32, 28, 112, 'glass_teal'],

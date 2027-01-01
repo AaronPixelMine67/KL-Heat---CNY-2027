@@ -4,12 +4,16 @@ export class SoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
+  private masterVolume = 0.85;
   private engineOsc: OscillatorNode | null = null;
+  private engineFilter: BiquadFilterNode | null = null;
   private engineGain: GainNode | null = null;
   private sirenOsc: OscillatorNode | null = null;
   private sirenGain: GainNode | null = null;
   private sirenPhase = 0;
   private firecrackerTimer = 0.25;
+  private lastGear = 1;
+  private shiftDip = 0;
 
   public unlock(): void {
     try {
@@ -48,6 +52,14 @@ export class SoundEngine {
     return this.muted;
   }
 
+  public setMasterVolume(vol: number): void {
+    this.masterVolume = Math.min(1, Math.max(0, vol));
+  }
+
+  public getMasterVolume(): number {
+    return this.masterVolume;
+  }
+
   private createNoiseBuffer(): void {
     if (!this.ctx) return;
     const len = this.ctx.sampleRate * 1.5;
@@ -75,6 +87,7 @@ export class SoundEngine {
     engGain.connect(this.ctx.destination);
     engOsc.start();
     this.engineOsc = engOsc;
+    this.engineFilter = engFilter;
     this.engineGain = engGain;
 
     // Police siren loop
@@ -102,30 +115,49 @@ export class SoundEngine {
     sirenIntensity: number,
     radioPlaying = true,
     ambientActive = false,
+    gear = 1,
+    throttleAmt = 0,
   ): void {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    const mv = this.masterVolume;
 
     if (this.engineOsc && this.engineGain) {
-      if (this.muted || !inVehicle) {
+      if (this.muted || !inVehicle || mv <= 0.005) {
         this.engineGain.gain.setTargetAtTime(0, now, 0.08);
       } else {
+        // Subtle automatic gear-shift RPM dip for silky highway acceleration
+        if (gear !== this.lastGear && speedRatio > 0.08) {
+          this.shiftDip = 0.24;
+          this.lastGear = gear;
+        }
+        this.shiftDip = Math.max(0, this.shiftDip - dt * 1.4);
+
         const clamped = Math.min(1.4, Math.max(0, speedRatio));
+        const gearSpan = Math.max(1, gear);
+        const gearMinSpeed = (gearSpan - 1) * 0.16;
+        const rpmInGear = Math.min(1, Math.max(0.12, (clamped - gearMinSpeed) / 0.24));
+        const baseFreq = 46 + rpmInGear * 86 + clamped * 34 - this.shiftDip * 26;
         // Soften vehicle engine hum when radio is not playing so background firecrackers sit over it
-        const engineScale = radioPlaying ? 1.0 : 0.4;
-        this.engineOsc.frequency.setTargetAtTime(48 + clamped * 115, now, 0.06);
-        this.engineGain.gain.setTargetAtTime((0.035 + clamped * 0.04) * engineScale, now, 0.14);
+        const engineScale = radioPlaying ? 1.0 : 0.42;
+        const loadBoost = 0.85 + Math.abs(throttleAmt) * 0.28 - this.shiftDip * 0.35;
+
+        this.engineOsc.frequency.setTargetAtTime(Math.max(42, baseFreq), now, 0.07);
+        if (this.engineFilter) {
+          this.engineFilter.frequency.setTargetAtTime(165 + rpmInGear * 240 + Math.abs(throttleAmt) * 90, now, 0.08);
+        }
+        this.engineGain.gain.setTargetAtTime((0.032 + rpmInGear * 0.032) * engineScale * loadBoost * mv, now, 0.12);
       }
     }
 
     if (this.sirenOsc && this.sirenGain) {
-      if (this.muted || sirenIntensity <= 0.02) {
+      if (this.muted || sirenIntensity <= 0.02 || mv <= 0.005) {
         this.sirenGain.gain.setTargetAtTime(0, now, 0.12);
       } else {
         this.sirenPhase += dt * 4.2;
         const wail = 650 + Math.sin(this.sirenPhase) * 230;
         this.sirenOsc.frequency.setTargetAtTime(wail, now, 0.03);
-        this.sirenGain.gain.setTargetAtTime(Math.min(0.075, sirenIntensity * 0.07), now, 0.1);
+        this.sirenGain.gain.setTargetAtTime(Math.min(0.075, sirenIntensity * 0.07) * mv, now, 0.1);
       }
     }
 
@@ -319,6 +351,63 @@ export class SoundEngine {
       osc.start(now);
       osc.stop(now + 0.32);
     });
+  }
+
+  /** Friendly Malaysian CNY "honk-honk!" double horn for kampung traffic arriving at gates or passing cars. */
+  public playDoubleHorn(volume = 0.75): void {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const v = Math.min(1, Math.max(0.1, volume));
+    [0, 0.21].forEach((offset) => {
+      [415, 523].forEach((freq) => {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.value = freq;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 1180;
+        const t = now + offset;
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.048 * v, t + 0.012);
+        gain.gain.setValueAtTime(0.045 * v, t + 0.11);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.155);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.17);
+      });
+    });
+  }
+
+  /** Crisp close-range firecracker pop string for kids playing firecrackers in Raub CNY Kampung. */
+  public playFirecrackerPop(volume = 0.65): void {
+    if (this.muted || !this.ctx || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const v = Math.min(1, Math.max(0.1, volume));
+    const pops = 2 + Math.floor(Math.random() * 4);
+    let offset = 0;
+    for (let i = 0; i < pops; i++) {
+      const t = now + offset;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1600 + Math.random() * 1900, t);
+      filter.Q.value = 1.6;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.075 * v, t + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.036);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      src.start(t);
+      src.stop(t + 0.045);
+      offset += 0.04 + Math.random() * 0.055;
+    }
   }
 
   public playCrash(severity = 1): void {

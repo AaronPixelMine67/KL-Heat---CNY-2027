@@ -1,4 +1,4 @@
-import { AlertTriangle, Camera, ChevronLeft, ChevronRight, DoorOpen, Eye, Flag, RotateCcw, ShoppingBag, Sparkles, TrainFront, Wrench, X } from 'lucide-react';
+import { AlertTriangle, Camera, ChevronLeft, ChevronRight, DoorOpen, Eye, Flag, RotateCcw, ShoppingBag, Smartphone, Sparkles, TrainFront, Wrench, X } from 'lucide-react';
 import { RadarMinimap } from './RadarMinimap';
 import { WEAPONS, type HudSnapshot, type IndicatorMode, type RadarSnapshot, type TransitCameraMode, type WeaponId } from '../game/types';
 
@@ -20,6 +20,8 @@ interface GameHudProps {
   onSetIndicator: (mode: IndicatorMode) => void;
   onToggleGarage: () => void;
   onToggleShop: () => void;
+  onTogglePhone: () => void;
+  phoneOpen: boolean;
   onJumpToNyeCountdown: () => void;
   onTriggerNyeMidnight: () => void;
 }
@@ -42,6 +44,8 @@ export function GameHud({
   onSetIndicator,
   onToggleGarage,
   onToggleShop,
+  onTogglePhone,
+  phoneOpen,
   onJumpToNyeCountdown,
   onTriggerNyeMidnight,
 }: GameHudProps) {
@@ -404,10 +408,23 @@ export function GameHud({
                     `${hud.ammo} / ${hud.maxAmmo}`
                   )}
                 </div>
+                <button
+                  type="button"
+                  onClick={onTogglePhone}
+                  title="Smartphone GPS & Settings (P)"
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold border-l border-white/10 cursor-pointer transition-colors whitespace-nowrap ${
+                    phoneOpen
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'text-sky-300 hover:bg-sky-500/20'
+                  }`}
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>GPS</span>
+                </button>
               </div>
 
               <div className="text-[11px] text-slate-200/80 whitespace-nowrap">
-                0 No Gun · 1–3 Weapons · WASD Move/Drive · Q/E/X Signals · G Garage · C Cockpit · F Enter/Exit · B Bird&apos;s Eye
+                0 No Gun · 1–3 Weapons · P Phone GPS · WASD Move/Drive · Q/E/X Signals · G Garage · C Cockpit · F Enter/Exit
               </div>
             </div>
           )}
@@ -439,6 +456,9 @@ export function GameHud({
                 </div>
 
                 <div className="flex items-baseline justify-end gap-1.5 mt-1.5">
+                  <span className="px-1.5 py-0.5 text-[11px] font-mono-num font-bold bg-white/10 text-sky-300 border border-white/12 self-center">
+                    {hud.gear === 0 ? 'R' : `D${hud.gear}`}
+                  </span>
                   <span ref={speedRef} className="font-mono-num text-4xl font-bold leading-none text-white">
                     {hud.speedKmh}
                   </span>

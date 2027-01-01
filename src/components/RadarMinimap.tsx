@@ -1,9 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CHINESE_KAMPUNG_BOUNDS,
+  CHINESE_KAMPUNG_POS,
   ENTERABLE_PORTALS,
   EXCHANGE_106_POS,
   HIGHWAY_SEGMENTS,
+  KARAK_HIGHWAY_PTS,
+  KARAK_LANDMARKS,
   KLCC_LAKE_BOUNDS,
   KLCC_PARK_BOUNDS,
   KL_FIELD_BOUNDS,
@@ -21,6 +24,10 @@ import {
   PAVILION_KL_POS,
   PETRONAS_POS,
   OUTBOUND_ROAD_END,
+  RAUB_ROUNDABOUT_POS,
+  RAUB_RURAL_ROAD_PTS,
+  RAUB_TEMPLE_POS,
+  RAUB_TOWN_BOUNDS,
   RING_ROAD_COORD,
   ROAD_COORDS_X,
   ROAD_COORDS_Z,
@@ -56,16 +63,19 @@ export function RadarMinimap({
   posRef,
 }: RadarMinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [zoomIdx, setZoomIdx] = useState(0); // 0=Street, 1=District, 2=Corridor, 3=Full KL->Raub
+  const ZOOM_SCALES = [0.42, 0.19, 0.085, 0.0285];
+  const regionView = zoomIdx === 3;
 
   useEffect(() => {
     let raf = 0;
     let lastDraw = 0;
     const size = 156;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = 1;
 
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
-      if (now - lastDraw < 66) return;
+      if (now - lastDraw < 88) return;
       lastDraw = now;
       const canvas = canvasRef.current;
       const data = radarRef.current;
@@ -81,7 +91,7 @@ export function RadarMinimap({
           const cx = size / 2;
           const cy = size / 2;
           const r = size / 2 - 4;
-          const scale = 0.42; // zoomed out for expanded Greater KL grid + Taman suburbs
+          const scale = ZOOM_SCALES[zoomIdx];
 
           ctx.clearRect(0, 0, size, size);
 
@@ -94,8 +104,133 @@ export function RadarMinimap({
           ctx.fill();
           ctx.clip();
 
-          // Rotate map so player camera forward points UP on radar
+          // Regional Full-Route Overview (KL left -> E8 Karak Highway -> Route 8 -> Full Bandar Raub & CNY Kampung right)
           ctx.save();
+          if (regionView) {
+            const wScale = (size - 14) / 5120; // x: -720..4400
+            ctx.translate(cx, cy);
+            ctx.translate(-1840 * wScale, 0);
+            ctx.fillStyle = 'rgba(20, 48, 34, 0.62)';
+            ctx.fillRect(608 * wScale, -1600 * wScale, 3900 * wScale, 3200 * wScale);
+            // Subtle topographic hill contours along the E8 mountain ridge
+            ctx.save();
+            ctx.strokeStyle = 'rgba(110, 231, 183, 0.14)';
+            ctx.lineWidth = 0.7;
+            for (const [hx, hz, rx, rz] of [
+              [1480, -390, 380, 180],
+              [2290, -420, 430, 200],
+              [2470, 375, 360, 175],
+              [2980, -420, 310, 155],
+            ]) {
+              for (const k of [1, 0.62]) {
+                ctx.beginPath();
+                ctx.ellipse(hx * wScale, hz * wScale, rx * k * wScale, rz * k * wScale, 0, 0, Math.PI * 2);
+                ctx.stroke();
+              }
+            }
+            // Selangor / Pahang dashed border
+            ctx.setLineDash([3, 3]);
+            ctx.strokeStyle = 'rgba(74, 222, 128, 0.45)';
+            ctx.lineWidth = 0.9;
+            ctx.beginPath();
+            ctx.moveTo(608 * wScale, -1400 * wScale);
+            ctx.lineTo(608 * wScale, 1400 * wScale);
+            ctx.stroke();
+            ctx.restore();
+            ctx.fillStyle = 'rgba(51, 65, 85, 0.88)';
+            ctx.fillRect(-600 * wScale, -600 * wScale, 1200 * wScale, 1200 * wScale);
+            ctx.strokeStyle = '#94a3b8';
+            ctx.lineWidth = 1.0;
+            ctx.strokeRect(-600 * wScale, -600 * wScale, 1200 * wScale, 1200 * wScale);
+
+            // E8 Karak Highway sweeping S-curve ribbon
+            ctx.beginPath();
+            KARAK_HIGHWAY_PTS.forEach(([px, pz], idx) => {
+              if (idx === 0) ctx.moveTo(px * wScale, pz * wScale);
+              else ctx.lineTo(px * wScale, pz * wScale);
+            });
+            ctx.strokeStyle = '#16a34a';
+            ctx.lineWidth = 3.8;
+            ctx.stroke();
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+
+            // Federal Route 8 trunk road
+            ctx.beginPath();
+            RAUB_RURAL_ROAD_PTS.forEach(([px, pz], idx) => {
+              if (idx === 0) ctx.moveTo(px * wScale, pz * wScale);
+              else ctx.lineTo(px * wScale, pz * wScale);
+            });
+            ctx.strokeStyle = '#a3e635';
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+
+            // Expanded multi-block Bandar Raub Town grid (not a single tiny square!)
+            ctx.fillStyle = '#334155';
+            ctx.fillRect(
+              RAUB_TOWN_BOUNDS.minX * wScale,
+              RAUB_TOWN_BOUNDS.minZ * wScale,
+              (RAUB_TOWN_BOUNDS.maxX - RAUB_TOWN_BOUNDS.minX) * wScale,
+              (RAUB_TOWN_BOUNDS.maxZ - RAUB_TOWN_BOUNDS.minZ) * wScale,
+            );
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineWidth = 0.85;
+            ctx.strokeRect(
+              RAUB_TOWN_BOUNDS.minX * wScale,
+              RAUB_TOWN_BOUNDS.minZ * wScale,
+              (RAUB_TOWN_BOUNDS.maxX - RAUB_TOWN_BOUNDS.minX) * wScale,
+              (RAUB_TOWN_BOUNDS.maxZ - RAUB_TOWN_BOUNDS.minZ) * wScale,
+            );
+            // CNY Kampung Baru east residential zone
+            ctx.fillStyle = '#dc2626';
+            ctx.fillRect(
+              CHINESE_KAMPUNG_BOUNDS.minX * wScale,
+              CHINESE_KAMPUNG_BOUNDS.minZ * wScale,
+              (CHINESE_KAMPUNG_BOUNDS.maxX - CHINESE_KAMPUNG_BOUNDS.minX) * wScale,
+              (CHINESE_KAMPUNG_BOUNDS.maxZ - CHINESE_KAMPUNG_BOUNDS.minZ) * wScale,
+            );
+            // Landmark dots along E8 -> Route 8 -> Raub
+            KARAK_LANDMARKS.forEach((lm) => {
+              ctx.fillStyle = lm.color;
+              ctx.beginPath();
+              ctx.arc(lm.x * wScale, lm.z * wScale, 2.0, 0, Math.PI * 2);
+              ctx.fill();
+            });
+            // Clean non-overlapping zone labels
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = 'bold 7.5px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('KL', 0, -760 * wScale);
+            ctx.fillStyle = '#4ade80';
+            ctx.fillText('E8 KARAK', 1900 * wScale, -520 * wScale);
+            ctx.fillStyle = '#a3e635';
+            ctx.fillText('FT8', 3500 * wScale, 520 * wScale);
+            ctx.fillStyle = '#fde047';
+            ctx.fillText('RAUB', 4070 * wScale, -520 * wScale);
+
+            // Player dot in corridor view
+            ctx.fillStyle = '#38bdf8';
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.arc(data.playerX * wScale, data.playerZ * wScale, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+            ctx.restore();
+            ctx.save();
+            ctx.scale(dpr, dpr);
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, Math.PI * 2);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = 'rgba(74, 222, 128, 0.55)';
+            ctx.stroke();
+            ctx.restore();
+            return;
+          }
+
+          // Rotate map so player camera forward points UP on radar
           ctx.translate(cx, cy);
           ctx.rotate(data.cameraYaw - Math.PI);
           ctx.translate(-data.playerX * scale, -data.playerZ * scale);
@@ -197,12 +332,81 @@ export function RadarMinimap({
           ctx.strokeStyle = '#4b5563';
           ctx.lineWidth = ROAD_WIDTH * scale;
           ctx.strokeRect(-RING_ROAD_COORD * scale, -RING_ROAD_COORD * scale, RING_ROAD_COORD * 2 * scale, RING_ROAD_COORD * 2 * scale);
-          ctx.fillRect(RING_ROAD_COORD * scale, -ROAD_WIDTH * 0.5 * scale, (OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale, ROAD_WIDTH * scale);
           ctx.fillRect(-OUTBOUND_ROAD_END * scale, -ROAD_WIDTH * 0.5 * scale, (OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale, ROAD_WIDTH * scale);
           ctx.fillRect(-ROAD_WIDTH * 0.5 * scale, RING_ROAD_COORD * scale, ROAD_WIDTH * scale, (OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale);
           ctx.fillRect((-300 - ROAD_WIDTH * 0.5) * scale, -OUTBOUND_ROAD_END * scale, ROAD_WIDTH * scale, (OUTBOUND_ROAD_END - RING_ROAD_COORD) * scale);
 
-          // Chinese Kampung (CNY Edition) village footprint drawn over split roads
+          // E8 Karak Highway -> Bentong -> Rural Road -> Raub (CNY Kampung) in Pahang (separate east zone!)
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          KARAK_HIGHWAY_PTS.forEach(([px, pz], idx) => {
+            if (idx === 0) ctx.moveTo(px * scale, pz * scale);
+            else ctx.lineTo(px * scale, pz * scale);
+          });
+          ctx.strokeStyle = '#16a34a';
+          ctx.lineWidth = 20 * scale;
+          ctx.stroke();
+          ctx.strokeStyle = '#374151';
+          ctx.lineWidth = 14 * scale;
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+          ctx.lineWidth = 1 * scale;
+          ctx.setLineDash([4 * scale, 4 * scale]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          // Rural two-lane road into Raub
+          ctx.beginPath();
+          RAUB_RURAL_ROAD_PTS.forEach(([px, pz], idx) => {
+            if (idx === 0) ctx.moveTo(px * scale, pz * scale);
+            else ctx.lineTo(px * scale, pz * scale);
+          });
+          ctx.strokeStyle = '#4b5563';
+          ctx.lineWidth = 7 * scale;
+          ctx.stroke();
+          ctx.restore();
+
+          // Ordered Karak E8 Landmark Dots
+          KARAK_LANDMARKS.forEach((lm) => {
+            ctx.fillStyle = lm.color;
+            ctx.beginPath();
+            ctx.arc(lm.x * scale, lm.z * scale, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+          });
+
+          // Full Bandar Raub Town Centre (multi-block grid, roundabout, elevated temple) + CNY Kampung Baru
+          ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
+          ctx.fillRect(
+            RAUB_TOWN_BOUNDS.minX * scale,
+            RAUB_TOWN_BOUNDS.minZ * scale,
+            (RAUB_TOWN_BOUNDS.maxX - RAUB_TOWN_BOUNDS.minX) * scale,
+            (RAUB_TOWN_BOUNDS.maxZ - RAUB_TOWN_BOUNDS.minZ) * scale,
+          );
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 1.0;
+          ctx.strokeRect(
+            RAUB_TOWN_BOUNDS.minX * scale,
+            RAUB_TOWN_BOUNDS.minZ * scale,
+            (RAUB_TOWN_BOUNDS.maxX - RAUB_TOWN_BOUNDS.minX) * scale,
+            (RAUB_TOWN_BOUNDS.maxZ - RAUB_TOWN_BOUNDS.minZ) * scale,
+          );
+          // Raub Town main streets & cross avenues
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(RAUB_TOWN_BOUNDS.minX * scale, -6 * scale, (4142 - RAUB_TOWN_BOUNDS.minX) * scale, 12 * scale);
+          [-84, 84].forEach((rz) => {
+            ctx.fillRect((RAUB_TOWN_BOUNDS.minX + 10) * scale, (rz - 5) * scale, (RAUB_TOWN_BOUNDS.maxX - RAUB_TOWN_BOUNDS.minX - 20) * scale, 10 * scale);
+          });
+          [3855, 3938, 4025, 4128].forEach((rx) => {
+            ctx.fillRect((rx - 5) * scale, -162 * scale, 10 * scale, 324 * scale);
+          });
+          // Raub Clock Tower roundabout dot
+          ctx.fillStyle = '#f59e0b';
+          ctx.beginPath();
+          ctx.arc(RAUB_ROUNDABOUT_POS.x * scale, RAUB_ROUNDABOUT_POS.z * scale, Math.max(2.2, 9.5 * scale), 0, Math.PI * 2);
+          ctx.fill();
+
+          // Raub (CNY Kampung Baru) 20-house residential zone
           ctx.fillStyle = 'rgba(153, 27, 27, 0.88)';
           ctx.fillRect(
             CHINESE_KAMPUNG_BOUNDS.minX * scale,
@@ -211,27 +415,36 @@ export function RadarMinimap({
             (CHINESE_KAMPUNG_BOUNDS.maxZ - CHINESE_KAMPUNG_BOUNDS.minZ) * scale,
           );
           ctx.strokeStyle = '#fbbf24';
-          ctx.lineWidth = 1.0;
+          ctx.lineWidth = 0.9;
           ctx.strokeRect(
             CHINESE_KAMPUNG_BOUNDS.minX * scale,
             CHINESE_KAMPUNG_BOUNDS.minZ * scale,
             (CHINESE_KAMPUNG_BOUNDS.maxX - CHINESE_KAMPUNG_BOUNDS.minX) * scale,
             (CHINESE_KAMPUNG_BOUNDS.maxZ - CHINESE_KAMPUNG_BOUNDS.minZ) * scale,
           );
-          // Narrow village cross lanes
           ctx.fillStyle = '#383b40';
-          ctx.fillRect(
-            CHINESE_KAMPUNG_BOUNDS.minX * scale,
-            (120 - 3.4) * scale,
-            (CHINESE_KAMPUNG_BOUNDS.maxX - CHINESE_KAMPUNG_BOUNDS.minX) * scale,
-            6.8 * scale,
-          );
-          ctx.fillRect(
-            (480 - 2.8) * scale,
-            CHINESE_KAMPUNG_BOUNDS.minZ * scale,
-            5.6 * scale,
-            (CHINESE_KAMPUNG_BOUNDS.maxZ - CHINESE_KAMPUNG_BOUNDS.minZ) * scale,
-          );
+          [-36, 0, 36].forEach((lz) => {
+            ctx.fillRect(
+              CHINESE_KAMPUNG_BOUNDS.minX * scale,
+              (CHINESE_KAMPUNG_POS.z + lz - 3.4) * scale,
+              (CHINESE_KAMPUNG_BOUNDS.maxX - CHINESE_KAMPUNG_BOUNDS.minX) * scale,
+              6.8 * scale,
+            );
+          });
+          [-68, 0, 66].forEach((lx) => {
+            ctx.fillRect(
+              (CHINESE_KAMPUNG_POS.x + lx - 2.8) * scale,
+              CHINESE_KAMPUNG_BOUNDS.minZ * scale,
+              5.6 * scale,
+              (CHINESE_KAMPUNG_BOUNDS.maxZ - CHINESE_KAMPUNG_BOUNDS.minZ) * scale,
+            );
+          });
+          // Elevated main corner Chinese Temple
+          ctx.fillStyle = '#b45309';
+          ctx.fillRect((RAUB_TEMPLE_POS.x - 20) * scale, (RAUB_TEMPLE_POS.z - 16) * scale, 40 * scale, 32 * scale);
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect((RAUB_TEMPLE_POS.x - 20) * scale, (RAUB_TEMPLE_POS.z - 16) * scale, 40 * scale, 32 * scale);
 
           // Warm amber streetlamp pools along central boulevard & cross avenues (lightweight, culled)
           const drawLampDot = (lx: number, lz: number) => {
@@ -462,7 +675,7 @@ export function RadarMinimap({
 
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [radarRef]);
+  }, [radarRef, zoomIdx, regionView]);
 
   const hpPct = Math.max(0, Math.min(100, (health / maxHealth) * 100));
   const armorPct = Math.max(0, Math.min(100, (armor / maxArmor) * 100));
@@ -471,6 +684,37 @@ export function RadarMinimap({
     <div className="flex flex-col items-start gap-2 pointer-events-none">
       <div className="relative">
         <canvas ref={canvasRef} style={{ width: 156, height: 156 }} className="block" />
+        <div className="pointer-events-auto absolute top-0.5 right-0.5 flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => setZoomIdx((z) => Math.max(0, z - 1))}
+            className="w-5 h-5 flex items-center justify-center text-[11px] font-bold rounded border border-white/25 text-slate-100 cursor-pointer disabled:opacity-40"
+            style={{ backgroundColor: 'rgba(10, 14, 20, 0.88)' }}
+            disabled={zoomIdx === 0}
+            title="Zoom In Minimap"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoomIdx((z) => Math.min(ZOOM_SCALES.length - 1, z + 1))}
+            className="w-5 h-5 flex items-center justify-center text-[11px] font-bold rounded border border-white/25 text-slate-100 cursor-pointer disabled:opacity-40"
+            style={{ backgroundColor: 'rgba(10, 14, 20, 0.88)' }}
+            disabled={zoomIdx === ZOOM_SCALES.length - 1}
+            title="Zoom Out Minimap"
+          >
+            −
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={() => setZoomIdx((z) => (z === 3 ? 0 : 3))}
+          className="pointer-events-auto absolute top-0.5 left-0.5 text-[8.5px] font-bold tracking-wider px-1.5 py-0.5 rounded border border-emerald-400/50 text-emerald-200 cursor-pointer"
+          style={{ backgroundColor: 'rgba(10, 20, 16, 0.88)' }}
+          title="Toggle Full KL → E8 → Raub Overview"
+        >
+          {regionView ? 'STREET' : 'KL→RB'}
+        </button>
         <div
           className="absolute bottom-1 left-1/2 -translate-x-1/2 text-[10px] font-medium tracking-wide text-slate-200 whitespace-nowrap px-2 py-0.5 rounded max-w-[144px] truncate"
           style={{ backgroundColor: 'rgba(10, 14, 20, 0.85)' }}

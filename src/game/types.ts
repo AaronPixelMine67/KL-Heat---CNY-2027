@@ -76,12 +76,41 @@ export interface GraphicsSettings {
   showFps: boolean;
 }
 
+export type HighwayTrafficOverride = 'auto' | 'light' | 'moderate' | 'heavy';
+
+export interface HighwaySegmentStatus {
+  id: string;
+  label: string;
+  u0: number;
+  u1: number;
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  level: 'clear' | 'moderate' | 'jam';
+  avgSpeedKmh: number;
+  carCount: number;
+  delayMin: number;
+}
+
+export interface HighwayTrafficSnapshot {
+  peakFactor: number; // 0..1 computed from timeHour
+  peakLabel: string;  // e.g. 'CNY Eve Peak · Heavy Jam'
+  activeCars: number;
+  totalCars: number;
+  avgSpeedKmh: number;
+  totalDelayMin: number;
+  worstSegmentLabel: string | null;
+  segments: HighwaySegmentStatus[];
+}
+
 export interface TrafficSettings {
   density: number; // 0.2..1.0
   speedMultiplier: number; // 0.5..1.8
   pedestrianDensity: number; // 0.2..1.0
   policeEnabled: boolean;
   undergroundParkingTraffic: boolean;
+  highwayOverride: HighwayTrafficOverride;
 }
 
 export interface PerfStats {
@@ -190,6 +219,7 @@ export interface RadarSnapshot {
   wantedLevel: number;
   wantedCooldown: boolean;
   missionTarget?: { x: number; z: number; label: string } | null;
+  highwayTraffic?: HighwayTrafficSnapshot;
 }
 
 export interface FastHudStats {
@@ -231,6 +261,7 @@ export interface HudSnapshot {
   vehicleBlinkOn: boolean;
   vehicleTuning: VehicleTuningState | null;
   speedKmh: number;
+  gear: number;
   nearbyVehiclePrompt: string | null;
   timeOfDay: TimeOfDay;
   timeHour: number;
@@ -240,10 +271,12 @@ export interface HudSnapshot {
   fireworksEnabled: boolean;
   fireworksActive: boolean;
   muted: boolean;
+  masterVolume: number; // 0..1
   pointerLocked: boolean;
   district: string;
   trafficMode: TrafficMode;
   trafficSettings: TrafficSettings;
+  highwayTraffic: HighwayTrafficSnapshot | null;
   graphicsSettings: GraphicsSettings;
   fps: number;
   perfStats: PerfStats;

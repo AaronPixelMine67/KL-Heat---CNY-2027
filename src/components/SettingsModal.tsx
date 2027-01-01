@@ -391,6 +391,40 @@ export function SettingsModal({
                 </div>
 
                 <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Karak Highway (E8) Peak Jam
+                    </span>
+                    <span className="font-mono-num text-[11px] text-amber-300">
+                      {hud.highwayTraffic?.peakLabel ?? 'Auto'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        ['auto', 'Auto (Clock)'],
+                        ['light', 'Light Flow'],
+                        ['moderate', 'Moderate'],
+                        ['heavy', 'Massive Jam'],
+                      ] as const
+                    ).map(([ov, lbl]) => (
+                      <button
+                        key={ov}
+                        type="button"
+                        onClick={() => onUpdateTraffic({ highwayOverride: ov })}
+                        className={`py-2 text-xs font-semibold border transition-colors cursor-pointer ${
+                          tr.highwayOverride === ov
+                            ? 'bg-red-600 text-amber-100 border-amber-400'
+                            : 'bg-white/5 text-slate-200 border-white/12 hover:bg-white/10'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-xs font-medium text-white">Vehicle Density</span>
                     <span className="font-mono-num text-xs text-amber-300">{Math.round(tr.density * 100)}%</span>
